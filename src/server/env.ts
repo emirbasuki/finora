@@ -36,6 +36,8 @@ const envSchema = z
     AUTH_IP_HEADERS: csvList.default(["x-forwarded-for"]),
     /** IP/CIDR reverse proxy tepercaya, dipisah koma. Kosong = hanya XFF bernilai tunggal dipercaya. */
     AUTH_TRUSTED_PROXIES: csvList.default([]),
+    /** Folder penyimpanan lampiran (struk). Relatif terhadap folder proyek. */
+    STORAGE_DIR: z.string().trim().min(1).default("storage/uploads"),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === "production" && v.BETTER_AUTH_SECRET === PLACEHOLDER_SECRET) {

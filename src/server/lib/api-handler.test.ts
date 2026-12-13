@@ -150,8 +150,8 @@ describe("parseJson", () => {
     expect((err as InstanceType<typeof errors.AppError>).code).toBe("VALIDATION_ERROR");
   });
 
-  it("menolak body > 1 MB saat streaming -> PAYLOAD_TOO_LARGE 413", async () => {
-    const big = JSON.stringify({ name: "x".repeat(1_000_001), amount: "1" });
+  it("menolak body > 1 MiB saat streaming -> PAYLOAD_TOO_LARGE 413", async () => {
+    const big = JSON.stringify({ name: "x".repeat(1_048_577), amount: "1" });
     const err = (await mod.parseJson(jsonRequest(big), schema).catch((e: unknown) => e)) as InstanceType<
       typeof errors.AppError
     >;

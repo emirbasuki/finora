@@ -25,7 +25,7 @@ export type NavItem = {
 export type NavGroup = { label: string; items: NavItem[] };
 
 /** Tahap terakhir yang sudah selesai. Naikkan setiap kali satu tahap rampung. */
-export const CURRENT_STAGE = 4;
+export const CURRENT_STAGE = 5;
 
 export const NAV_GROUPS: NavGroup[] = [
   {

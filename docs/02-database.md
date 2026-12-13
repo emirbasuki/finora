@@ -164,10 +164,11 @@ Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 `prisma/seed.ts` (idempoten):
 - User `dev@finora.local` + profil. Password login diambil dari `SEED_USER_PASSWORD` di `.env` (akun `credential` Better Auth); kosong = user tanpa password.
 - Profil + 30 kategori bawaan lewat `initializeUserData()` (`src/server/modules/users/initialize-user.ts`), fungsi yang sama dipakai saat registrasi.
-- 8 akun: BCA, Mandiri, Tabungan Darurat, GoPay, OVO, Dompet, RDN Saham, Kartu Kredit BCA. Saldo awal masing-masing dicatat sebagai transaksi `ADJUSTMENT`.
+- 8 akun: BCA, Mandiri, Tabungan Darurat, GoPay, OVO, Dompet, RDN Saham, Kartu Kredit BCA. Dibuat lewat `createAccount`; saldo awal dicatat sebagai transaksi `ADJUSTMENT`.
 - Kurs USD/IDR manual.
 
-Riwayat transaksi 6 bulan ditambahkan di Tahap 5 lewat service, supaya seed ikut melewati aturan ledger yang sama.
+- Riwayat ±6 bulan (`prisma/seed-history.ts`): gaji, sewa, tagihan, belanja harian, top up e-wallet dengan biaya, bayar kartu kredit, refund. Dibuat lewat `createTransaction` (aturan ledger sama dengan aplikasi). Deterministik dan idempoten lewat `idempotencyKey` `seed:v2:<tanggal>:<slot>`; mengubah pola → naikkan versi, versi lama dihapus otomatis.
+- Seed dijalankan dengan `tsx --conditions=react-server` karena service memakai paket `server-only`.
 
 ---
 
