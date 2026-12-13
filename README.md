@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 5 dari 10 (akun & transaksi). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 6 dari 10 (dashboard). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -60,3 +60,4 @@ docs/              arsitektur & desain database
 - [Database: constraint, invariant ledger, kebijakan hapus](docs/02-database.md)
 - [Autentikasi & token API (iOS Shortcut / Excel)](docs/03-autentikasi.md)
 - [Quick capture dari iPhone (Shortcut + Back Tap)](docs/04-ios-shortcut.md)
+- [Dashboard: metrik, rumus, dan API](docs/05-dashboard.md)
