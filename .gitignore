@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+build/
+coverage/
+src/generated/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+storage/
+
+# Konfigurasi lokal Claude Code (tidak dipublikasikan)
+.claude/

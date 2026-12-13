@@ -1,0 +1,841 @@
+// Finora — schema database
+// Desain & alasan: docs/01-arsitektur.md, relasi & aturan: docs/02-database.md
+//
+// Konvensi:
+// - UUID untuk semua primary key; nama tabel & kolom snake_case (@@map/@map).
+// - Uang      : Decimal(20,4)  — tidak pernah Float.
+// - Kuantitas : Decimal(28,10) — mendukung pecahan kripto & gram emas.
+// - Harga     : Decimal(24,8);  Kurs: Decimal(24,10).
+// - Tanggal keuangan bertipe DATE (tanggal lokal Asia/Jakarta); timestamp teknis timestamptz.
+// - Setiap tabel milik user punya user_id. Tabel anak juga menyimpan user_id agar
+//   query selalu bisa difilter per user tanpa join.
+// - Constraint yang tidak bisa diekspresikan Prisma (CHECK, NULLS NOT DISTINCT)
+//   ada di file migration SQL dan didokumentasikan di docs/02-database.md.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+// ENUM
+// =============================================================================
+
+enum AccountType {
+  BANK
+  CASH
+  EWALLET
+  SAVINGS
+  INVESTMENT
+  CREDIT_CARD
+  PAYLATER
+  OTHER
+}
+
+enum CategoryKind {
+  INCOME
+  EXPENSE
+}
+
+/// INCOME/EXPENSE masuk hitungan pemasukan/pengeluaran. Tipe lain hanya memindahkan
+/// nilai antar akun/aset/utang dan TIDAK dihitung sebagai pemasukan/pengeluaran.
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+  ADJUSTMENT
+  INVESTMENT
+  DEBT
+}
+
+enum TransactionSource {
+  MANUAL
+  SHORTCUT
+  RECURRING
+  IMPORT
+  SYSTEM
+}
+
+enum RecurringFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum BalanceCheckStatus {
+  MATCHED
+  ADJUSTED
+  UNRESOLVED
+  STALE
+}
+
+enum BudgetPeriodType {
+  WEEKLY
+  MONTHLY
+  CUSTOM
+}
+
+enum GoalStatus {
+  ACTIVE
+  ACHIEVED
+  CANCELLED
+}
+
+enum DebtKind {
+  PAYABLE
+  RECEIVABLE
+}
+
+enum DebtStatus {
+  ACTIVE
+  PAID
+  WRITTEN_OFF
+}
+
+enum AssetClass {
+  ID_STOCK
+  US_STOCK
+  ETF
+  MUTUAL_FUND
+  BOND
+  SUKUK
+  GOLD
+  CRYPTO
+  DEPOSIT
+  OTHER
+}
+
+enum AssetUnit {
+  SHARE
+  UNIT
+  GRAM
+  COIN
+  NOMINAL
+}
+
+enum InvestmentTransactionType {
+  BUY
+  SELL
+  DIVIDEND
+  INTEREST
+  FEE
+  SPLIT
+}
+
+enum PriceSource {
+  MANUAL
+  API
+}
+
+enum NotificationType {
+  BUDGET_WARNING
+  BUDGET_EXCEEDED
+  GOAL_AT_RISK
+  GOAL_ACHIEVED
+  DEBT_DUE
+  RECURRING_CREATED
+  RECONCILIATION_STALE
+  INSIGHT
+  SYSTEM
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE
+}
+
+// =============================================================================
+// IDENTITAS & AUTENTIKASI
+// Model users/auth_* mengikuti skema inti Better Auth (dihubungkan di Tahap 4).
+// =============================================================================
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false) @map("email_verified")
+  image         String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  profile      UserProfile?
+  sessions     AuthSession[]
+  authAccounts AuthAccount[]
+  apiTokens    ApiToken[]
+
+  accounts               Account[]
+  categories             Category[]
+  transactions           Transaction[]
+  transactionEntries     TransactionEntry[]
+  transactionAttachments TransactionAttachment[]
+  recurringTransactions  RecurringTransaction[]
+  balanceChecks          BalanceCheck[]
+  budgets                Budget[]
+  savingsGoals           SavingsGoal[]
+  savingsContributions   SavingsContribution[]
+  debts                  Debt[]
+  debtPayments           DebtPayment[]
+  investments            Investment[]
+  investmentTransactions InvestmentTransaction[]
+  notifications          Notification[]
+  netWorthSnapshots      NetWorthSnapshot[]
+  auditLogs              AuditLog[]
+
+  @@map("users")
+}
+
+model UserProfile {
+  id                        String   @id @default(uuid()) @db.Uuid
+  userId                    String   @unique @map("user_id") @db.Uuid
+  baseCurrency              String   @default("IDR") @map("base_currency") @db.Char(3)
+  timezone                  String   @default("Asia/Jakarta")
+  locale                    String   @default("id-ID")
+  emergencyFundTargetMonths Int      @default(6) @map("emergency_fund_target_months")
+  budgetAlertThresholdPct   Int      @default(80) @map("budget_alert_threshold_pct")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model AuthSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("auth_sessions")
+}
+
+/// Kredensial login (password hash) / akun OAuth milik Better Auth.
+/// Bukan akun keuangan — itu model Account.
+model AuthAccount {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  password              String?
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at") @db.Timestamptz(3)
+  scope                 String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("auth_accounts")
+}
+
+model AuthVerification {
+  id         String   @id @default(uuid()) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("auth_verifications")
+}
+
+/// Token pribadi untuk iOS Shortcut & Excel Power Query. Hanya hash yang disimpan.
+model ApiToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  name        String
+  tokenPrefix String    @map("token_prefix") @db.VarChar(12)
+  tokenHash   String    @unique @map("token_hash")
+  scopes      String[]
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_tokens")
+}
+
+// =============================================================================
+// AKUN & KATEGORI
+// =============================================================================
+
+/// Akun keuangan. Saldo TIDAK disimpan: saldo = SUM(transaction_entries.amount).
+model Account {
+  id                String      @id @default(uuid()) @db.Uuid
+  userId            String      @map("user_id") @db.Uuid
+  name              String      @db.VarChar(100)
+  type              AccountType
+  currency          String      @default("IDR") @db.Char(3)
+  institution       String?     @db.VarChar(100)
+  /// true untuk CREDIT_CARD & PAYLATER (diisi service berdasarkan type).
+  isLiability       Boolean     @default(false) @map("is_liability")
+  /// Dihitung sebagai dana darurat (likuid).
+  isLiquid          Boolean     @default(true) @map("is_liquid")
+  includeInNetWorth Boolean     @default(true) @map("include_in_net_worth")
+  color             String?     @db.VarChar(20)
+  icon              String?     @db.VarChar(50)
+  sortOrder         Int         @default(0) @map("sort_order")
+  archivedAt        DateTime?   @map("archived_at") @db.Timestamptz(3)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries       TransactionEntry[]
+  balanceChecks BalanceCheck[]
+  recurringFrom RecurringTransaction[] @relation("RecurringFromAccount")
+  recurringTo   RecurringTransaction[] @relation("RecurringToAccount")
+  savingsGoals  SavingsGoal[]
+  debts         Debt[]
+  investments   Investment[]
+
+  @@unique([userId, name])
+  /// Target composite FK: record anak milik user yang sama (dan mata uang sama untuk investasi).
+  @@unique([id, userId])
+  @@unique([id, userId, currency])
+  @@index([userId, archivedAt])
+  @@map("accounts")
+}
+
+/// Kategori maksimal 2 level (induk → sub). Keunikan nama per level dijaga
+/// oleh index NULLS NOT DISTINCT di migration SQL.
+model Category {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  parentId   String?      @map("parent_id") @db.Uuid
+  name       String       @db.VarChar(100)
+  kind       CategoryKind
+  icon       String?      @db.VarChar(50)
+  color      String?      @db.VarChar(20)
+  /// Kategori bawaan (mis. "Biaya Admin & Bank") yang dipakai logika sistem.
+  systemKey  String?      @map("system_key") @db.VarChar(50)
+  sortOrder  Int          @default(0) @map("sort_order")
+  archivedAt DateTime?    @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent           Category?              @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children         Category[]             @relation("CategoryTree")
+  entries          TransactionEntry[]
+  budgetCategories BudgetCategory[]
+  recurring        RecurringTransaction[]
+
+  @@unique([userId, systemKey])
+  @@unique([id, userId])
+  @@index([userId, kind])
+  @@index([parentId])
+  @@map("categories")
+}
+
+// =============================================================================
+// TRANSAKSI (LEDGER)
+// =============================================================================
+
+/// Header transaksi. Nilai uangnya ada di transaction_entries.
+/// Aturan (dijaga service, diuji):
+/// - INCOME/EXPENSE : tepat 1 entry, berkategori dengan kind yang sesuai.
+/// - TRANSFER       : tepat 2 entry, akun berbeda, mata uang sama, SUM(amount) = 0.
+/// - ADJUSTMENT     : 1 entry tanpa kategori (saldo awal / selisih rekonsiliasi).
+/// - INVESTMENT/DEBT: 1 entry tanpa kategori, terhubung ke investment_transactions / debt_payments.
+/// - Biaya transfer & bunga utang = transaksi EXPENSE anak (parent_id).
+model Transaction {
+  id              String            @id @default(uuid()) @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  type            TransactionType
+  transactionDate DateTime          @map("transaction_date") @db.Date
+  description     String            @db.VarChar(255)
+  notes           String?
+  source          TransactionSource @default(MANUAL)
+  parentId        String?           @map("parent_id") @db.Uuid
+  recurringId     String?           @map("recurring_id") @db.Uuid
+  /// Kunci dari klien (mis. iOS Shortcut) agar retry tidak membuat duplikat.
+  idempotencyKey  String?           @map("idempotency_key") @db.VarChar(100)
+  deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(3)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent      Transaction?            @relation("TransactionChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children    Transaction[]           @relation("TransactionChildren")
+  recurring   RecurringTransaction?   @relation(fields: [recurringId], references: [id], onDelete: SetNull)
+  entries     TransactionEntry[]
+  attachments TransactionAttachment[]
+
+  balanceCheck          BalanceCheck?
+  savingsContributions  SavingsContribution[]
+  debtPayment           DebtPayment?
+  investmentTransaction InvestmentTransaction?
+  debtDisbursement      Debt?                  @relation("DebtDisbursement")
+
+  @@unique([userId, idempotencyKey])
+  /// Target composite FK dari transaction_entries: user_id & transaction_date entry selalu
+  /// sama dengan header (perubahan tanggal header menurun lewat ON UPDATE CASCADE).
+  @@unique([id, userId, transactionDate])
+  @@unique([recurringId, transactionDate])
+  @@index([userId, transactionDate])
+  @@index([userId, type, transactionDate])
+  @@index([parentId])
+  @@map("transactions")
+}
+
+/// Baris mutasi per akun. amount bertanda: + uang masuk ke akun, − uang keluar.
+/// transaction_date & user_id didenormalisasi dari header untuk query saldo cepat;
+/// service selalu menulisnya bersamaan dengan header.
+model TransactionEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  transactionId   String   @map("transaction_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  accountId       String   @map("account_id") @db.Uuid
+  categoryId      String?  @map("category_id") @db.Uuid
+  amount          Decimal  @db.Decimal(20, 4)
+  transactionDate DateTime @map("transaction_date") @db.Date
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  transaction Transaction @relation(fields: [transactionId, userId, transactionDate], references: [id, userId, transactionDate], onDelete: Cascade, onUpdate: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     Account     @relation(fields: [accountId, userId], references: [id, userId], onDelete: Restrict)
+  category    Category?   @relation(fields: [categoryId, userId], references: [id, userId], onDelete: Restrict)
+
+  @@index([transactionId])
+  @@index([accountId, transactionDate])
+  @@index([userId, transactionDate])
+  @@index([categoryId, transactionDate])
+  @@map("transaction_entries")
+}
+
+model TransactionAttachment {
+  id            String   @id @default(uuid()) @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  storageKey    String   @unique @map("storage_key")
+  fileName      String   @map("file_name") @db.VarChar(255)
+  mimeType      String   @map("mime_type") @db.VarChar(100)
+  sizeBytes     Int      @map("size_bytes")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId])
+  @@index([userId])
+  @@map("transaction_attachments")
+}
+
+/// Template transaksi berulang. Job harian membuat transaksi hingga next_run_date
+/// melewati hari ini; unique (recurring_id, transaction_date) membuat job idempoten.
+model RecurringTransaction {
+  id          String             @id @default(uuid()) @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  type        TransactionType
+  accountId   String             @map("account_id") @db.Uuid
+  /// Hanya untuk TRANSFER.
+  toAccountId String?            @map("to_account_id") @db.Uuid
+  categoryId  String?            @map("category_id") @db.Uuid
+  /// Selalu positif; arah ditentukan type.
+  amount      Decimal            @db.Decimal(20, 4)
+  description String             @db.VarChar(255)
+  notes       String?
+  frequency   RecurringFrequency
+  interval    Int                @default(1)
+  startDate   DateTime           @map("start_date") @db.Date
+  endDate     DateTime?          @map("end_date") @db.Date
+  nextRunDate DateTime           @map("next_run_date") @db.Date
+  isActive    Boolean            @default(true) @map("is_active")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account       @relation("RecurringFromAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount    Account?      @relation("RecurringToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  transactions Transaction[]
+
+  @@index([userId, isActive, nextRunDate])
+  @@index([accountId])
+  @@index([toAccountId])
+  @@index([categoryId])
+  @@map("recurring_transactions")
+}
+
+/// Rekonsiliasi: saldo asli (dari aplikasi bank/e-wallet) vs saldo hitungan Finora.
+/// computed_balance & difference adalah snapshot saat pengecekan (bukti audit).
+/// Jika ada transaksi ≤ checked_date yang berubah setelahnya, status menjadi STALE.
+model BalanceCheck {
+  id                      String             @id @default(uuid()) @db.Uuid
+  userId                  String             @map("user_id") @db.Uuid
+  accountId               String             @map("account_id") @db.Uuid
+  checkedDate             DateTime           @map("checked_date") @db.Date
+  actualBalance           Decimal            @map("actual_balance") @db.Decimal(20, 4)
+  computedBalance         Decimal            @map("computed_balance") @db.Decimal(20, 4)
+  difference              Decimal            @db.Decimal(20, 4)
+  status                  BalanceCheckStatus
+  adjustmentTransactionId String?            @unique @map("adjustment_transaction_id") @db.Uuid
+  notes                   String?
+  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account               Account      @relation(fields: [accountId, userId], references: [id, userId], onDelete: Cascade)
+  adjustmentTransaction Transaction? @relation(fields: [adjustmentTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, checkedDate])
+  @@index([userId, status])
+  @@map("balance_checks")
+}
+
+// =============================================================================
+// BUDGET & SAVINGS GOAL
+// =============================================================================
+
+/// is_repeating: budget WEEKLY/MONTHLY otomatis berlaku tiap periode sejak start_date.
+/// CUSTOM wajib end_date.
+model Budget {
+  id                String           @id @default(uuid()) @db.Uuid
+  userId            String           @map("user_id") @db.Uuid
+  name              String           @db.VarChar(100)
+  periodType        BudgetPeriodType @map("period_type")
+  startDate         DateTime         @map("start_date") @db.Date
+  endDate           DateTime?        @map("end_date") @db.Date
+  amount            Decimal          @db.Decimal(20, 4)
+  alertThresholdPct Int              @default(80) @map("alert_threshold_pct")
+  isRepeating       Boolean          @default(true) @map("is_repeating")
+  archivedAt        DateTime?        @map("archived_at") @db.Timestamptz(3)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categories BudgetCategory[]
+
+  @@index([userId, archivedAt])
+  @@map("budgets")
+}
+
+/// Kategori yang dicakup budget (termasuk subkategorinya). amount opsional = limit per kategori.
+model BudgetCategory {
+  id         String   @id @default(uuid()) @db.Uuid
+  budgetId   String   @map("budget_id") @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
+  amount     Decimal? @db.Decimal(20, 4)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  budget   Budget   @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([budgetId, categoryId])
+  @@index([categoryId])
+  @@map("budget_categories")
+}
+
+/// current_amount tidak disimpan: = SUM(savings_contributions.amount).
+model SavingsGoal {
+  id              String     @id @default(uuid()) @db.Uuid
+  userId          String     @map("user_id") @db.Uuid
+  name            String     @db.VarChar(100)
+  targetAmount    Decimal    @map("target_amount") @db.Decimal(20, 4)
+  deadline        DateTime?  @db.Date
+  description     String?
+  status          GoalStatus @default(ACTIVE)
+  linkedAccountId String?    @map("linked_account_id") @db.Uuid
+  achievedAt      DateTime?  @map("achieved_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedAccount Account?              @relation(fields: [linkedAccountId], references: [id], onDelete: SetNull)
+  contributions SavingsContribution[]
+
+  @@index([userId, status])
+  @@index([linkedAccountId])
+  @@map("savings_goals")
+}
+
+/// amount positif = setoran, negatif = penarikan.
+/// transaction_id terisi jika kontribusi disertai perpindahan uang nyata (transfer).
+model SavingsContribution {
+  id               String   @id @default(uuid()) @db.Uuid
+  goalId           String   @map("goal_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  amount           Decimal  @db.Decimal(20, 4)
+  contributionDate DateTime @map("contribution_date") @db.Date
+  notes            String?
+  transactionId    String?  @map("transaction_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  goal        SavingsGoal  @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([goalId, contributionDate])
+  @@index([userId])
+  @@index([transactionId])
+  @@map("savings_contributions")
+}
+
+// =============================================================================
+// UTANG & PIUTANG
+// =============================================================================
+
+/// Sisa = principal − SUM(debt_payments.principal_amount). Tidak disimpan.
+model Debt {
+  id                        String     @id @default(uuid()) @db.Uuid
+  userId                    String     @map("user_id") @db.Uuid
+  kind                      DebtKind
+  counterparty              String     @db.VarChar(100)
+  description               String?
+  principal                 Decimal    @db.Decimal(20, 4)
+  currency                  String     @default("IDR") @db.Char(3)
+  /// Persen per tahun, mis. 12.5000 = 12,5%.
+  interestRate              Decimal?   @map("interest_rate") @db.Decimal(9, 4)
+  startDate                 DateTime   @map("start_date") @db.Date
+  dueDate                   DateTime?  @map("due_date") @db.Date
+  /// Akun tempat uang pinjaman masuk/keluar saat utang dibuat.
+  accountId                 String?    @map("account_id") @db.Uuid
+  status                    DebtStatus @default(ACTIVE)
+  /// Transaksi DEBT pencairan: uang pinjaman masuk (PAYABLE) / keluar (RECEIVABLE).
+  /// Kosong untuk utang lama yang dicatat tanpa arus kas.
+  disbursementTransactionId String?    @unique @map("disbursement_transaction_id") @db.Uuid
+  archivedAt                DateTime?  @map("archived_at") @db.Timestamptz(3)
+  createdAt                 DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user                    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account                 Account?          @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  disbursementTransaction Transaction?      @relation("DebtDisbursement", fields: [disbursementTransactionId], references: [id], onDelete: Restrict)
+  installments            DebtInstallment[]
+  payments                DebtPayment[]
+
+  @@index([userId, kind, status])
+  @@index([accountId])
+  @@map("debts")
+}
+
+/// Jadwal cicilan. Status lunas/terlambat TIDAK disimpan: diturunkan dari debt_payments
+/// (jumlah pembayaran untuk cicilan ini ≥ amount) dan due_date.
+model DebtInstallment {
+  id        String   @id @default(uuid()) @db.Uuid
+  debtId    String   @map("debt_id") @db.Uuid
+  sequence  Int
+  dueDate   DateTime @map("due_date") @db.Date
+  amount    Decimal  @db.Decimal(20, 4)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  debt     Debt          @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  payments DebtPayment[]
+
+  @@unique([debtId, sequence])
+  @@index([debtId, dueDate])
+  @@map("debt_installments")
+}
+
+/// Pembayaran pokok tidak dihitung pengeluaran (transaksi DEBT);
+/// bunga dicatat sebagai transaksi EXPENSE anak.
+/// Bayar bunga saja (principal_amount = 0): transaction_id menunjuk langsung ke transaksi EXPENSE bunga.
+model DebtPayment {
+  id              String   @id @default(uuid()) @db.Uuid
+  debtId          String   @map("debt_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  installmentId   String?  @map("installment_id") @db.Uuid
+  paymentDate     DateTime @map("payment_date") @db.Date
+  principalAmount Decimal  @map("principal_amount") @db.Decimal(20, 4)
+  interestAmount  Decimal  @default(0) @map("interest_amount") @db.Decimal(20, 4)
+  notes           String?
+  transactionId   String?  @unique @map("transaction_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  debt        Debt             @relation(fields: [debtId], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installment DebtInstallment? @relation(fields: [installmentId], references: [id], onDelete: SetNull)
+  transaction Transaction?     @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@index([debtId, paymentDate])
+  @@index([userId])
+  @@index([installmentId])
+  @@map("debt_payments")
+}
+
+// =============================================================================
+// INVESTASI
+// =============================================================================
+
+/// Posisi (qty, harga rata-rata, realized P/L) TIDAK disimpan: dihitung dengan
+/// replay investment_transactions secara kronologis.
+model Investment {
+  id         String     @id @default(uuid()) @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  /// Akun broker / exchange / bank tempat aset dipegang (type INVESTMENT).
+  accountId  String     @map("account_id") @db.Uuid
+  assetClass AssetClass @map("asset_class")
+  symbol     String?    @db.VarChar(30)
+  name       String     @db.VarChar(150)
+  currency   String     @default("IDR") @db.Char(3)
+  unit       AssetUnit
+  notes      String?
+  archivedAt DateTime?  @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Composite FK: akun harus milik user yang sama DAN bermata uang sama dengan aset.
+  account      Account                 @relation(fields: [accountId, userId, currency], references: [id, userId, currency], onDelete: Restrict, onUpdate: Restrict)
+  transactions InvestmentTransaction[]
+  prices       AssetPrice[]
+
+  @@unique([accountId, assetClass, symbol])
+  @@unique([id, userId])
+  @@index([userId, assetClass])
+  @@map("investments")
+}
+
+/// BUY/SELL : quantity & price wajib; gross_amount = quantity × price.
+/// DIVIDEND/INTEREST : gross_amount wajib (quantity/price kosong).
+/// FEE      : biaya lepas (mis. biaya kustodian) di fee.
+/// SPLIT    : split_ratio wajib (mis. 5 untuk 1:5).
+/// Dividen digabung di sini (bukan tabel terpisah) agar ada satu sumber kebenaran.
+model InvestmentTransaction {
+  id            String                    @id @default(uuid()) @db.Uuid
+  investmentId  String                    @map("investment_id") @db.Uuid
+  userId        String                    @map("user_id") @db.Uuid
+  type          InvestmentTransactionType
+  tradeDate     DateTime                  @map("trade_date") @db.Date
+  quantity      Decimal?                  @db.Decimal(28, 10)
+  price         Decimal?                  @db.Decimal(24, 8)
+  grossAmount   Decimal?                  @map("gross_amount") @db.Decimal(20, 4)
+  fee           Decimal                   @default(0) @db.Decimal(20, 4)
+  tax           Decimal                   @default(0) @db.Decimal(20, 4)
+  splitRatio    Decimal?                  @map("split_ratio") @db.Decimal(18, 8)
+  notes         String?
+  /// Entry kas di akun broker (INVESTMENT / INCOME untuk dividen).
+  transactionId String?                   @unique @map("transaction_id") @db.Uuid
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  investment  Investment   @relation(fields: [investmentId, userId], references: [id, userId], onDelete: Restrict)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@index([investmentId, tradeDate, createdAt])
+  @@index([userId, tradeDate])
+  @@map("investment_transactions")
+}
+
+model AssetPrice {
+  id           String      @id @default(uuid()) @db.Uuid
+  investmentId String      @map("investment_id") @db.Uuid
+  price        Decimal     @db.Decimal(24, 8)
+  currency     String      @db.Char(3)
+  asOfDate     DateTime    @map("as_of_date") @db.Date
+  source       PriceSource @default(MANUAL)
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  investment Investment @relation(fields: [investmentId], references: [id], onDelete: Cascade)
+
+  @@unique([investmentId, asOfDate])
+  @@map("asset_prices")
+}
+
+/// Kurs global (bukan milik user). 1 base_currency = rate quote_currency.
+model FxRate {
+  id            String      @id @default(uuid()) @db.Uuid
+  baseCurrency  String      @map("base_currency") @db.Char(3)
+  quoteCurrency String      @map("quote_currency") @db.Char(3)
+  rate          Decimal     @db.Decimal(24, 10)
+  asOfDate      DateTime    @map("as_of_date") @db.Date
+  source        PriceSource @default(MANUAL)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([baseCurrency, quoteCurrency, asOfDate])
+  @@map("fx_rates")
+}
+
+// =============================================================================
+// SISTEM
+// =============================================================================
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(200)
+  body      String?
+  data      Json?
+  /// Mencegah notifikasi yang sama dikirim berulang, mis. "budget:<id>:2026-12:80".
+  dedupeKey String?          @map("dedupe_key") @db.VarChar(150)
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+/// Snapshot harian untuk grafik riwayat net worth (dalam base currency user).
+model NetWorthSnapshot {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  snapshotDate     DateTime @map("snapshot_date") @db.Date
+  totalAssets      Decimal  @map("total_assets") @db.Decimal(20, 4)
+  totalLiabilities Decimal  @map("total_liabilities") @db.Decimal(20, 4)
+  netWorth         Decimal  @map("net_worth") @db.Decimal(20, 4)
+  breakdown        Json
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, snapshotDate])
+  @@map("net_worth_snapshots")
+}
+
+/// Jejak perubahan data keuangan. Hanya ditambah, tidak pernah diubah.
+model AuditLog {
+  id         String            @id @default(uuid()) @db.Uuid
+  userId     String            @map("user_id") @db.Uuid
+  entityType String            @map("entity_type") @db.VarChar(50)
+  entityId   String            @map("entity_id") @db.Uuid
+  action     AuditAction
+  before     Json?
+  after      Json?
+  source     TransactionSource @default(MANUAL)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, entityType, entityId])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
