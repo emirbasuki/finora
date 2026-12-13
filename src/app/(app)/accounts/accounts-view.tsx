@@ -187,7 +187,7 @@ export function AccountsView({ accounts, summary, showArchived }: Props) {
       )}
 
       <div className="flex justify-end">
-        <Button variant="link" size="sm" render={<Link href={showArchived ? "/accounts" : "/accounts?archived=1"} />}>
+        <Button variant="link" size="sm" nativeButton={false} render={<Link href={showArchived ? "/accounts" : "/accounts?archived=1"} />}>
           {showArchived ? "Sembunyikan akun diarsipkan" : "Tampilkan akun diarsipkan"}
         </Button>
       </div>

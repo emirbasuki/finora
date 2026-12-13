@@ -11,7 +11,7 @@ export default function NotFound() {
         icon={SearchX}
         title="Halaman tidak ditemukan"
         description="Alamat yang kamu buka tidak ada atau sudah dipindahkan."
-        action={<Button render={<Link href="/dashboard" />}>Ke Dashboard</Button>}
+        action={<Button nativeButton={false} render={<Link href="/dashboard" />}>Ke Dashboard</Button>}
       />
     </main>
   );

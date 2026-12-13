@@ -17,7 +17,7 @@ export default function RegisterPage() {
           <CardDescription>Aplikasi ini tidak menerima akun baru.</CardDescription>
         </CardHeader>
         <CardFooter>
-          <Button render={<Link href="/login" />} className="w-full">
+          <Button nativeButton={false} render={<Link href="/login" />} className="w-full">
             Ke halaman masuk
           </Button>
         </CardFooter>

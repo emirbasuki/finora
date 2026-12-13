@@ -49,7 +49,7 @@ export function ReconcileView({ overview, history }: { overview: Row[]; history:
           icon={BadgeCheck}
           title="Belum ada akun"
           description="Tambahkan akun dulu, lalu cocokkan saldonya di sini."
-          action={<Button render={<Link href="/accounts" />}>Ke halaman Akun</Button>}
+          action={<Button nativeButton={false} render={<Link href="/accounts" />}>Ke halaman Akun</Button>}
         />
       ) : (
         <>
