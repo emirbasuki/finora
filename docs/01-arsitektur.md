@@ -349,7 +349,7 @@ Setiap tahap mengikuti alur agent di `.claude/agents`: **planner → coder → t
 | **1. Analisis & arsitektur** ✅ | Dokumen ini | Disetujui |
 | **2. ERD & schema** ✅ | `schema.prisma` lengkap, migrasi awal, `docs/02-database.md`, seed kategori default | Migrasi jalan di Postgres Docker; constraint & index terverifikasi |
 | **3. Setup proyek** ✅ | Next.js + TS + Tailwind + shadcn/ui, Docker Compose, Prisma, Vitest, ESLint, struktur folder, `money.ts`/`dates.ts`/`errors.ts`/`api-handler.ts`, layout sidebar + nav mobile | `pnpm dev`, `pnpm test`, `pnpm lint`, `pnpm typecheck` lulus |
-| **4. Autentikasi** | Better Auth, login/logout/registrasi, profil, ganti password, proteksi route, token API | Route `(app)` dan `/api/v1` menolak akses tanpa sesi/token; test isolasi user |
+| **4. Autentikasi** ✅ | Better Auth, login/logout/registrasi, profil, ganti password, proteksi route, token API | Route `(app)` dan `/api/v1` menolak akses tanpa sesi/token; test isolasi user |
 | **5. Akun & transaksi** | CRUD akun, kategori (+subkategori), pemasukan/pengeluaran/transfer (+biaya), saldo awal, pencarian/filter/sortir, lampiran struk, **rekonsiliasi**, **quick capture + panduan iOS Shortcut & Back Tap** | Test saldo, transfer atomik, idempotensi, rekonsiliasi; Shortcut berhasil mencatat dari iPhone |
 | **6. Dashboard** | 10 kartu metrik, grafik, filter tanggal, transaksi terbaru | Angka dashboard cocok dengan perhitungan manual pada data seed |
 | **7. Budget, goal, utang, recurring** | Budget (mingguan/bulanan/custom) + notifikasi, savings goal, utang/piutang + jadwal cicilan, transaksi berulang + cron | Test rumus budget/goal/utang; job recurring idempoten |

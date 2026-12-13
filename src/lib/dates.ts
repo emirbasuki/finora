@@ -204,3 +204,15 @@ export function formatDate(d: DateOnly, locale = "id-ID", style: "short" | "long
     year: "numeric",
   }).format(toUtc(d));
 }
+
+/** Format tanggal + jam untuk timestamp (mis. "13 Des 2026, 14.20"), di zona waktu user. */
+export function formatDateTime(value: Date | string, timeZone: string = APP_TIMEZONE, locale = "id-ID"): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(typeof value === "string" ? new Date(value) : value);
+}

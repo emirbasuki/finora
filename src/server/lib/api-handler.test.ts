@@ -9,6 +9,8 @@ let errors: typeof import("./errors");
 beforeAll(async () => {
   process.env.LOG_LEVEL = "silent";
   process.env.DATABASE_URL ??= "postgresql://user:pass@localhost:5433/finora_test";
+  process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret-0000";
+  process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
   mod = await import("./api-handler");
   errors = await import("./errors");
 });
@@ -20,9 +22,9 @@ function jsonRequest(body: string, headers: Record<string, string> = { "content-
   return new NextRequest(url, { method: "POST", body, headers });
 }
 
-describe("withApi", () => {
+describe("withPublicApi (pembungkus dasar)", () => {
   it("handler sukses: status, body { data }, header x-request-id dan cache-control", async () => {
-    const handler = mod.withApi(async () => mod.ok({ hello: "dunia" }));
+    const handler = mod.withPublicApi(async () => mod.ok({ hello: "dunia" }));
     const res = await handler(new NextRequest(url), emptySegment);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ data: { hello: "dunia" } });
@@ -31,7 +33,7 @@ describe("withApi", () => {
   });
 
   it("x-request-id baru berbeda untuk tiap request", async () => {
-    const handler = mod.withApi(async () => mod.ok(null));
+    const handler = mod.withPublicApi(async () => mod.ok(null));
     const a = await handler(new NextRequest(url), emptySegment);
     const b = await handler(new NextRequest(url), emptySegment);
     expect(a.headers.get("x-request-id")).not.toBe(b.headers.get("x-request-id"));
@@ -39,7 +41,7 @@ describe("withApi", () => {
 
   it("x-request-id dari request dipakai ulang dan diteruskan ke handler", async () => {
     let seen = "";
-    const handler = mod.withApi(async ({ requestId }) => {
+    const handler = mod.withPublicApi(async ({ requestId }) => {
       seen = requestId;
       return mod.ok({});
     });
@@ -49,21 +51,21 @@ describe("withApi", () => {
   });
 
   it("params route di-await dan diteruskan", async () => {
-    const handler = mod.withApi<{ id: string }>(async ({ params }) => mod.ok({ id: params.id }));
+    const handler = mod.withPublicApi<{ id: string }>(async ({ params }) => mod.ok({ id: params.id }));
     const res = await handler(new NextRequest(url), { params: Promise.resolve({ id: "42" }) });
     expect(await res.json()).toEqual({ data: { id: "42" } });
   });
 
   it("created -> 201, noContent -> 204", async () => {
-    const c = await mod.withApi(async () => mod.created({ a: 1 }))(new NextRequest(url), emptySegment);
+    const c = await mod.withPublicApi(async () => mod.created({ a: 1 }))(new NextRequest(url), emptySegment);
     expect(c.status).toBe(201);
-    const n = await mod.withApi(async () => mod.noContent())(new NextRequest(url), emptySegment);
+    const n = await mod.withPublicApi(async () => mod.noContent())(new NextRequest(url), emptySegment);
     expect(n.status).toBe(204);
     expect(n.headers.get("cache-control")).toBe("no-store");
   });
 
   it("handler melempar AppError -> status dan body error", async () => {
-    const handler = mod.withApi(async () => {
+    const handler = mod.withPublicApi(async () => {
       throw errors.Errors.notFound("Akun");
     });
     const res = await handler(new NextRequest(url), emptySegment);
@@ -74,7 +76,7 @@ describe("withApi", () => {
   });
 
   it("handler melempar Error biasa -> 500 tanpa pesan asli", async () => {
-    const handler = mod.withApi(async () => {
+    const handler = mod.withPublicApi(async () => {
       throw new Error("koneksi ke db-internal:5432 gagal, password=hunter2");
     });
     const res = await handler(new NextRequest(url), emptySegment);
@@ -87,7 +89,7 @@ describe("withApi", () => {
   });
 
   it("ZodError yang dilempar handler -> 422", async () => {
-    const handler = mod.withApi(async () => {
+    const handler = mod.withPublicApi(async () => {
       z.object({ a: z.string() }).parse({});
       return mod.ok(null);
     });
@@ -99,7 +101,7 @@ describe("withApi", () => {
   });
 
   it("header kustom dari handler dipertahankan", async () => {
-    const handler = mod.withApi(async () => {
+    const handler = mod.withPublicApi(async () => {
       const r = NextResponse.json({ data: 1 });
       r.headers.set("x-custom", "y");
       return r;
@@ -123,7 +125,12 @@ describe("parseJson", () => {
   });
 
   it("menolak content-type salah / hilang -> BAD_REQUEST 400", async () => {
-    for (const headers of [{ "content-type": "text/plain" }, {} as Record<string, string>]) {
+    for (const headers of [
+      { "content-type": "text/plain" },
+      { "content-type": "text/plain; x=application/json" },
+      { "content-type": "application/jsonx" },
+      {} as Record<string, string>,
+    ]) {
       const req = new NextRequest(url, { method: "POST", body: "{}", headers });
       const err = await mod.parseJson(req, schema).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(errors.AppError);
@@ -182,8 +189,8 @@ describe("parseJson", () => {
     expect(paths).toEqual(["amount", "name"]);
   });
 
-  it("end-to-end lewat withApi: JSON gagal skema -> 422 body error", async () => {
-    const handler = mod.withApi(async ({ req }) => mod.ok(await mod.parseJson(req, schema)));
+  it("end-to-end lewat withPublicApi: JSON gagal skema -> 422 body error", async () => {
+    const handler = mod.withPublicApi(async ({ req }) => mod.ok(await mod.parseJson(req, schema)));
     const res = await handler(jsonRequest(JSON.stringify({ name: "ok" })), emptySegment);
     expect(res.status).toBe(422);
     const body = await res.json();
@@ -220,7 +227,7 @@ describe("parseQuery", () => {
 });
 
 describe("x-request-id dari klien", () => {
-  const handler = () => mod.withApi(async () => mod.ok(null));
+  const handler = () => mod.withPublicApi(async () => mod.ok(null));
   it("dipakai ulang bila formatnya aman", async () => {
     const res = await handler()(new NextRequest(url, { headers: { "x-request-id": "req-123_abc.def" } }), emptySegment);
     expect(res.headers.get("x-request-id")).toBe("req-123_abc.def");

@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 3 dari 10 (setup proyek). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 4 dari 10 (autentikasi). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -16,13 +16,15 @@ Prasyarat: Node.js ≥ 22, Docker Desktop.
 
 ```bash
 corepack enable            # sekali saja, mengaktifkan pnpm
-cp .env.example .env
+cp .env.example .env       # isi BETTER_AUTH_SECRET & SEED_USER_PASSWORD
 pnpm install
 pnpm db:up                 # PostgreSQL di Docker (port 5433)
 pnpm db:deploy             # terapkan migrasi
 pnpm db:seed               # data contoh
 pnpm dev                   # http://localhost:3000
 ```
+
+Login dengan `dev@finora.local` dan password dari `SEED_USER_PASSWORD`, atau daftar akun baru di `/register`.
 
 Jika `pnpm` tidak dikenali (corepack belum di-enable), awali perintah dengan `corepack`, mis. `corepack pnpm dev`.
 
@@ -35,7 +37,7 @@ Jika `pnpm` tidak dikenali (corepack belum di-enable), awali perintah dengan `co
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | Pemeriksaan tipe TypeScript |
 | `pnpm test` | Semua test (unit + integrasi database) |
-| `pnpm db:migrate` | Buat/terapkan migrasi saat schema berubah |
+| `pnpm db:migrate` | Buat/terapkan migrasi saat schema berubah (sekaligus `prisma generate`) |
 | `pnpm db:studio` | Prisma Studio |
 
 Test integrasi memakai database terpisah `finora_test` yang dibuat otomatis, sehingga data dev tidak tersentuh.
@@ -56,3 +58,4 @@ docs/              arsitektur & desain database
 
 - [Arsitektur, rumus keuangan, roadmap](docs/01-arsitektur.md)
 - [Database: constraint, invariant ledger, kebijakan hapus](docs/02-database.md)
+- [Autentikasi & token API (iOS Shortcut / Excel)](docs/03-autentikasi.md)

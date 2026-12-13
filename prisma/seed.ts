@@ -9,7 +9,8 @@ import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, Prisma } from "../src/generated/prisma/client";
 import type { AccountType } from "../src/generated/prisma/enums";
-import { DEFAULT_CATEGORIES } from "../src/server/modules/categories/default-categories";
+import { hashPassword } from "better-auth/crypto";
+import { initializeUserData } from "../src/server/modules/users/initialize-user";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -43,60 +44,27 @@ async function seedUser() {
     update: {},
     create: { email: DEV_EMAIL, name: "Dev Finora", emailVerified: true },
   });
-  await prisma.userProfile.upsert({
-    where: { userId: user.id },
-    update: {},
-    create: { userId: user.id },
-  });
+  await initializeUserData(prisma, user.id);
+  await seedPassword(user.id);
   return user;
 }
 
-async function seedCategories(userId: string) {
-  // Upsert manual: kunci uniknya (user_id, parent_id, lower(name)) berupa expression index.
-  const findOrCreate = async (data: Prisma.CategoryUncheckedCreateInput) => {
-    // Kategori bersistem dicari lewat systemKey agar perubahan nama bawaan ikut terbawa.
-    if (data.systemKey) {
-      const bySystemKey = await prisma.category.findUnique({
-        where: { userId_systemKey: { userId, systemKey: data.systemKey } },
-      });
-      if (bySystemKey) {
-        return bySystemKey.name === data.name
-          ? bySystemKey
-          : prisma.category.update({ where: { id: bySystemKey.id }, data: { name: data.name, icon: data.icon } });
-      }
-    }
-    const existing = await prisma.category.findFirst({
-      where: {
-        userId,
-        parentId: data.parentId ?? null,
-        name: { equals: data.name, mode: "insensitive" },
-      },
-    });
-    return existing ?? prisma.category.create({ data });
-  };
-
-  let sortOrder = 0;
-  for (const cat of DEFAULT_CATEGORIES) {
-    const parent = await findOrCreate({
-      userId,
-      name: cat.name,
-      kind: cat.kind,
-      icon: cat.icon,
-      systemKey: cat.systemKey ?? null,
-      sortOrder: sortOrder++,
-    });
-    let childOrder = 0;
-    for (const child of cat.children ?? []) {
-      await findOrCreate({
-        userId,
-        parentId: parent.id,
-        name: child.name,
-        kind: cat.kind,
-        icon: child.icon,
-        sortOrder: childOrder++,
-      });
-    }
+/**
+ * Kredensial login user dev (format akun "credential" Better Auth).
+ * Password diambil dari SEED_USER_PASSWORD di .env; tidak pernah ditulis di kode.
+ */
+async function seedPassword(userId: string) {
+  const password = process.env.SEED_USER_PASSWORD;
+  if (!password) {
+    console.warn("SEED_USER_PASSWORD kosong: user dev dibuat tanpa password (tidak bisa login).");
+    return;
   }
+  const hashed = await hashPassword(password);
+  await prisma.authAccount.upsert({
+    where: { providerId_accountId: { providerId: "credential", accountId: userId } },
+    update: { password: hashed },
+    create: { userId, providerId: "credential", accountId: userId, password: hashed },
+  });
 }
 
 async function seedAccounts(userId: string) {
@@ -160,8 +128,11 @@ async function seedFxRates() {
 }
 
 async function main() {
+  const seedPassword = process.env.SEED_USER_PASSWORD;
+  if (seedPassword && seedPassword.length < 10) {
+    throw new Error("SEED_USER_PASSWORD minimal 10 karakter.");
+  }
   const user = await seedUser();
-  await seedCategories(user.id);
   await seedAccounts(user.id);
   await seedFxRates();
 

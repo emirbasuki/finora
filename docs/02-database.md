@@ -35,7 +35,7 @@ Koneksi diatur di `.env` (salin dari `.env.example`). Prisma 7 membaca URL dari 
 
 | Kelompok | Tabel |
 |---|---|
-| Identitas | `users`, `user_profiles`, `auth_sessions`, `auth_accounts`, `auth_verifications`, `api_tokens` |
+| Identitas | `users`, `user_profiles`, `auth_sessions`, `auth_accounts`, `auth_verifications`, `auth_rate_limits`, `api_tokens` |
 | Akun & kategori | `accounts`, `categories` |
 | Ledger | `transactions`, `transaction_entries`, `transaction_attachments`, `recurring_transactions`, `balance_checks` |
 | Perencanaan | `budgets`, `budget_categories`, `savings_goals`, `savings_contributions` |
@@ -162,8 +162,8 @@ Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 ## 8. Seed data dev
 
 `prisma/seed.ts` (idempoten):
-- User `dev@finora.local` + profil. Belum bisa login; password ditambahkan di Tahap 4.
-- 30 kategori bawaan dari `src/server/modules/categories/default-categories.ts`, file yang sama dipakai saat registrasi.
+- User `dev@finora.local` + profil. Password login diambil dari `SEED_USER_PASSWORD` di `.env` (akun `credential` Better Auth); kosong = user tanpa password.
+- Profil + 30 kategori bawaan lewat `initializeUserData()` (`src/server/modules/users/initialize-user.ts`), fungsi yang sama dipakai saat registrasi.
 - 8 akun: BCA, Mandiri, Tabungan Darurat, GoPay, OVO, Dompet, RDN Saham, Kartu Kredit BCA. Saldo awal masing-masing dicatat sebagai transaksi `ADJUSTMENT`.
 - Kurs USD/IDR manual.
 
@@ -173,9 +173,6 @@ Riwayat transaksi 6 bulan ditambahkan di Tahap 5 lewat service, supaya seed ikut
 
 ## 9. Catatan untuk tahap berikutnya
 
-- **Better Auth (Tahap 4):**
-  - Set `advanced.database.generateId` ke `"uuid"` (kolom id bertipe UUID).
-  - Map model: `session → authSession`, `account → authAccount`, `verification → authVerification`.
-  - Token Shortcut/Excel memakai tabel **`api_tokens` sendiri** (bukan plugin API key Better Auth) agar scope bisa diatur bebas.
+- **Autentikasi (Tahap 4, selesai):** lihat [03-autentikasi.md](03-autentikasi.md). Better Auth memakai `generateId: "uuid"`, model `authSession`/`authAccount`/`authVerification`/`authRateLimit`.
 - **Test integrasi (Tahap 3):** uji SQL sementara ada di `prisma/sql-checks/` (jalankan: `docker exec -i finora-db psql -U finora -d finora < prisma/sql-checks/02-ledger-isolation.sql`). Pindahkan ke Vitest pada database test terpisah.
 - **Index opsional bila nanti lambat:** `INCLUDE (amount)` pada index saldo; `created_at` sebagai pemecah urutan di daftar transaksi.

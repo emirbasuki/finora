@@ -4,50 +4,88 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { z } from "zod";
 import { logger, type Logger } from "@/server/lib/logger";
 import { AppError, Errors, toAppError, zodIssues } from "@/server/lib/errors";
+import { authenticate, type AuthMode, type Principal } from "@/server/auth/api-auth";
+import type { ApiScope } from "@/server/modules/api-tokens/scopes";
 
 /**
  * Pembungkus standar untuk semua route handler REST (/api/v1/*):
+ * - autentikasi wajib secara default (sesi cookie); token API hanya bila diizinkan
  * - requestId di header `x-request-id` dan di setiap log
  * - semua error diubah ke bentuk JSON konsisten (lihat errors.ts)
  * - error 5xx dicatat lengkap di log, tetapi detailnya tidak dikirim ke klien
  *
- * Autentikasi (sesi/token API) ditambahkan di Tahap 4 lewat opsi di sini.
+ *   export const GET = withApi(async ({ principal }) => ok(await list(principal.userId)));
+ *   export const POST = withApi(handler, { auth: "session-or-token", scopes: ["transactions:write"] });
+ *   export const GET = withPublicApi(async () => ok({ status: "ok" }));   // tanpa login
  */
 
 type RouteParams = Record<string, string | string[] | undefined>;
 
-export type ApiContext<P extends RouteParams = RouteParams> = {
+type BaseContext<P extends RouteParams> = {
   req: NextRequest;
   params: P;
   requestId: string;
   log: Logger;
 };
 
-type Handler<P extends RouteParams> = (ctx: ApiContext<P>) => Promise<Response>;
+export type ApiContext<P extends RouteParams = RouteParams> = BaseContext<P> & { principal: Principal };
+export type PublicApiContext<P extends RouteParams = RouteParams> = BaseContext<P>;
 
-export function withApi<P extends RouteParams = RouteParams>(handler: Handler<P>) {
-  return async (req: NextRequest, segment: { params: Promise<P> }): Promise<Response> => {
+export type WithApiOptions = {
+  /** Default "session". */
+  auth?: AuthMode;
+  /** Scope yang wajib dimiliki token API. Sesi web dianggap memiliki semua scope. */
+  scopes?: ApiScope[];
+};
+
+type RouteHandler<P extends RouteParams> = (req: NextRequest, segment: { params: Promise<P> }) => Promise<Response>;
+
+export function withApi<P extends RouteParams = RouteParams>(
+  handler: (ctx: ApiContext<P>) => Promise<Response>,
+  options: WithApiOptions = {},
+): RouteHandler<P> {
+  return wrap<P>(async (base) => {
+    const principal = await authenticate(base.req, options.auth ?? "session", options.scopes ?? []);
+    base.log = base.log.child({ userId: principal.userId, via: principal.via });
+    return handler({ ...base, principal });
+  });
+}
+
+/** Endpoint tanpa autentikasi. Pakai hanya untuk data yang memang publik (mis. health check). */
+export function withPublicApi<P extends RouteParams = RouteParams>(
+  handler: (ctx: PublicApiContext<P>) => Promise<Response>,
+): RouteHandler<P> {
+  return wrap<P>(handler);
+}
+
+function wrap<P extends RouteParams>(run: (ctx: BaseContext<P>) => Promise<Response>): RouteHandler<P> {
+  return async (req, segment) => {
     const requestId = safeRequestId(req.headers.get("x-request-id"));
-    const log = logger.child({ requestId, method: req.method, path: req.nextUrl.pathname });
+    const ctx: BaseContext<P> = {
+      req,
+      params: {} as P,
+      requestId,
+      log: logger.child({ requestId, method: req.method, path: req.nextUrl.pathname }),
+    };
     const started = performance.now();
 
     let response: Response;
     try {
-      const params = segment?.params ? await segment.params : ({} as P);
-      response = await handler({ req, params, requestId, log });
+      ctx.params = segment?.params ? await segment.params : ({} as P);
+      response = await run(ctx);
     } catch (err) {
       const appError = toAppError(err);
       if (appError.status >= 500) {
-        log.error({ err: appError.cause ?? err }, "unhandled error");
+        ctx.log.error({ err: appError.cause ?? err }, "unhandled error");
       } else {
-        log.warn({ code: appError.code }, appError.message);
+        ctx.log.warn({ code: appError.code }, appError.message);
       }
       response = NextResponse.json(appError.toJSON(), { status: appError.status });
     }
 
     response.headers.set("x-request-id", requestId);
     response.headers.set("cache-control", "no-store");
-    log.info({ status: response.status, ms: Math.round(performance.now() - started) }, "request");
+    ctx.log.info({ status: response.status, ms: Math.round(performance.now() - started) }, "request");
     return response;
   };
 }
@@ -75,8 +113,9 @@ const MAX_JSON_BYTES = 1_000_000;
 
 /** Membaca dan memvalidasi body JSON dengan skema Zod. */
 export async function parseJson<S extends z.ZodType>(req: NextRequest, schema: S): Promise<z.infer<S>> {
-  const contentType = req.headers.get("content-type") ?? "";
-  if (!contentType.includes("application/json")) {
+  // Bandingkan tipe MIME-nya saja: "text/plain; x=application/json" harus ditolak.
+  const mimeType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (mimeType !== "application/json") {
     throw Errors.badRequest("Content-Type harus application/json.");
   }
   const text = await readBodyLimited(req, MAX_JSON_BYTES);

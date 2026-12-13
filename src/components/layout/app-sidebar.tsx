@@ -18,7 +18,8 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { NAV_GROUPS, SETTINGS_ITEM, isActivePath, isAvailable, type NavItem } from "./nav-items";
+import { NAV_GROUPS, isActivePath, isAvailable, type NavItem } from "./nav-items";
+import { NavUser, type NavUserProps } from "./nav-user";
 
 function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const { setOpenMobile } = useSidebar();
@@ -57,7 +58,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   );
 }
 
-export function AppSidebar() {
+export function AppSidebar({ user }: NavUserProps) {
   const pathname = usePathname();
 
   return (
@@ -94,9 +95,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        <SidebarMenu>
-          <NavLink item={SETTINGS_ITEM} pathname={pathname} />
-        </SidebarMenu>
+        <NavUser user={user} />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
