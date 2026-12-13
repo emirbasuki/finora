@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 4 dari 10 (autentikasi). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 5 dari 10 (akun & transaksi). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -20,7 +20,7 @@ cp .env.example .env       # isi BETTER_AUTH_SECRET & SEED_USER_PASSWORD
 pnpm install
 pnpm db:up                 # PostgreSQL di Docker (port 5433)
 pnpm db:deploy             # terapkan migrasi
-pnpm db:seed               # data contoh
+pnpm db:seed               # user dev + akun + riwayat transaksi 6 bulan
 pnpm dev                   # http://localhost:3000
 ```
 
@@ -59,3 +59,4 @@ docs/              arsitektur & desain database
 - [Arsitektur, rumus keuangan, roadmap](docs/01-arsitektur.md)
 - [Database: constraint, invariant ledger, kebijakan hapus](docs/02-database.md)
 - [Autentikasi & token API (iOS Shortcut / Excel)](docs/03-autentikasi.md)
+- [Quick capture dari iPhone (Shortcut + Back Tap)](docs/04-ios-shortcut.md)

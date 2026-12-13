@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import type { z } from "zod";
+import { z } from "zod";
 import { logger, type Logger } from "@/server/lib/logger";
 import { AppError, Errors, toAppError, zodIssues } from "@/server/lib/errors";
 import { authenticate, type AuthMode, type Principal } from "@/server/auth/api-auth";
@@ -109,7 +109,7 @@ export function noContent() {
 }
 
 /** Batas ukuran body JSON (1 MB); lampiran diunggah lewat endpoint terpisah. */
-const MAX_JSON_BYTES = 1_000_000;
+const MAX_JSON_BYTES = 1024 * 1024;
 
 /** Membaca dan memvalidasi body JSON dengan skema Zod. */
 export async function parseJson<S extends z.ZodType>(req: NextRequest, schema: S): Promise<z.infer<S>> {
@@ -129,8 +129,9 @@ export async function parseJson<S extends z.ZodType>(req: NextRequest, schema: S
   return validate(schema, body);
 }
 
-function payloadTooLarge() {
-  return new AppError("PAYLOAD_TOO_LARGE", `Body melebihi batas ${MAX_JSON_BYTES / 1_000_000} MB.`);
+function payloadTooLarge(maxBytes = MAX_JSON_BYTES) {
+  const mb = Math.floor((maxBytes / 1024 / 1024) * 10) / 10;
+  return new AppError("PAYLOAD_TOO_LARGE", `Ukuran data melebihi batas ${mb} MB.`);
 }
 
 /**
@@ -138,25 +139,60 @@ function payloadTooLarge() {
  * lalu dihitung per chunk saat streaming, sehingga body raksasa tidak pernah dimuat utuh ke memori.
  */
 async function readBodyLimited(req: NextRequest, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBytesLimited(req, maxBytes));
+}
+
+/** Membaca body sampai batas byte; berhenti di tengah (413) tanpa menampung sisa body. */
+async function readBytesLimited(req: NextRequest, maxBytes: number): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length") ?? "0");
-  if (declared > maxBytes) throw payloadTooLarge();
-  if (!req.body) return "";
+  if (declared > maxBytes) throw payloadTooLarge(maxBytes);
+  if (!req.body) return new Uint8Array();
 
   const reader = req.body.getReader();
-  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
   let received = 0;
-  let text = "";
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     received += value.byteLength;
     if (received > maxBytes) {
       await reader.cancel();
-      throw payloadTooLarge();
+      throw payloadTooLarge(maxBytes);
     }
-    text += decoder.decode(value, { stream: true });
+    chunks.push(value);
   }
-  return text + decoder.decode();
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Membaca satu file dari body multipart/form-data (field "file") dengan batas ukuran total.
+ * Hanya untuk unggahan; endpoint lain tetap wajib JSON.
+ */
+export async function parseFileUpload(
+  req: NextRequest,
+  maxBytes: number,
+): Promise<{ name: string; bytes: Uint8Array }> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.split(";")[0]?.trim().toLowerCase() !== "multipart/form-data") {
+    throw Errors.badRequest("Content-Type harus multipart/form-data.");
+  }
+  // Sedikit kelonggaran untuk header multipart di luar isi file.
+  const raw = await readBytesLimited(req, maxBytes + 16 * 1024);
+  let form: FormData;
+  try {
+    form = await new Response(raw as BodyInit, { headers: { "content-type": contentType } }).formData();
+  } catch {
+    throw Errors.badRequest("Body multipart tidak valid.");
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) throw Errors.validation('Field "file" wajib berisi file.');
+  return { name: file.name || "lampiran", bytes: new Uint8Array(await file.arrayBuffer()) };
 }
 
 /** Memvalidasi query string dengan skema Zod. */
@@ -170,4 +206,11 @@ function validate<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
     throw new AppError("VALIDATION_ERROR", "Data yang dikirim tidak valid.", { details: zodIssues(result.error) });
   }
   return result.data;
+}
+
+/** Validasi segmen [id] di URL. ID bukan UUID diperlakukan sama dengan tidak ada (404). */
+export function parseIdParam(value: string | string[] | undefined, what: string): string {
+  const parsed = z.uuid().safeParse(value);
+  if (!parsed.success) throw Errors.notFound(what);
+  return parsed.data;
 }

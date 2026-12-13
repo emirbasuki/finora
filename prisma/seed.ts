@@ -1,9 +1,10 @@
 /**
  * Seed data pengembangan. Aman dijalankan berulang (idempoten).
  *
- * Tahap 2 hanya mengisi fondasi: user dev, profil, kategori bawaan, akun, dan saldo awal.
- * Riwayat transaksi realistis ditambahkan di Tahap 5 lewat service transaksi,
- * agar seed ikut melewati aturan ledger yang sama dengan aplikasi.
+ * Isi: user dev (+ password dari SEED_USER_PASSWORD), profil, kategori bawaan, 8 akun dengan
+ * saldo awal, kurs USD/IDR, dan riwayat transaksi ±6 bulan (prisma/seed-history.ts).
+ * Akun & transaksi dibuat lewat service aplikasi agar ikut aturan ledger yang sama.
+ * Dijalankan dengan kondisi "react-server" karena service memakai paket "server-only".
  */
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -11,13 +12,19 @@ import { PrismaClient, Prisma } from "../src/generated/prisma/client";
 import type { AccountType } from "../src/generated/prisma/enums";
 import { hashPassword } from "better-auth/crypto";
 import { initializeUserData } from "../src/server/modules/users/initialize-user";
+import { dateOnly } from "../src/lib/dates";
+import { money } from "../src/lib/money";
+import { db } from "../src/server/db";
+import { createAccount } from "../src/server/modules/accounts/accounts.service";
+import { seedHistory } from "./seed-history";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
 
 const DEV_EMAIL = "dev@finora.local";
-const OPENING_DATE = new Date("2026-06-01T00:00:00Z");
+const OPENING_DATE_ONLY = dateOnly("2026-06-01");
+const OPENING_DATE = new Date(`${OPENING_DATE_ONLY}T00:00:00Z`);
 
 const DEV_ACCOUNTS: {
   name: string;
@@ -36,7 +43,6 @@ const DEV_ACCOUNTS: {
   { name: "Kartu Kredit BCA", type: "CREDIT_CARD", institution: "Bank Central Asia", opening: "-1250000", isLiquid: false },
 ];
 
-const LIABILITY_TYPES: AccountType[] = ["CREDIT_CARD", "PAYLATER"];
 
 async function seedUser() {
   const user = await prisma.user.upsert({
@@ -67,48 +73,22 @@ async function seedPassword(userId: string) {
   });
 }
 
+/** Akun dev dibuat lewat service (saldo awal = transaksi ADJUSTMENT). Akun yang sudah ada dilewati. */
 async function seedAccounts(userId: string) {
-  let sortOrder = 0;
   for (const acc of DEV_ACCOUNTS) {
-    const isLiability = LIABILITY_TYPES.includes(acc.type);
-    const account = await prisma.account.upsert({
-      where: { userId_name: { userId, name: acc.name } },
-      update: {},
-      create: {
-        userId,
-        name: acc.name,
-        type: acc.type,
-        institution: acc.institution ?? null,
-        isLiability,
-        isLiquid: acc.isLiquid ?? !isLiability,
-        sortOrder: sortOrder++,
-      },
-    });
-
-    // Saldo awal = transaksi ADJUSTMENT (tidak dihitung pemasukan/pengeluaran).
-    const idempotencyKey = `seed:opening:${account.id}`;
-    const exists = await prisma.transaction.findUnique({
-      where: { userId_idempotencyKey: { userId, idempotencyKey } },
-    });
+    const exists = await prisma.account.findUnique({ where: { userId_name: { userId, name: acc.name } } });
     if (exists) continue;
-
-    await prisma.transaction.create({
-      data: {
-        userId,
-        type: "ADJUSTMENT",
-        transactionDate: OPENING_DATE,
-        description: "Saldo awal",
-        source: "SYSTEM",
-        idempotencyKey,
-        entries: {
-          create: {
-            userId,
-            accountId: account.id,
-            amount: new Prisma.Decimal(acc.opening),
-            transactionDate: OPENING_DATE,
-          },
-        },
-      },
+    await createAccount(userId, {
+      name: acc.name,
+      type: acc.type,
+      currency: "IDR",
+      institution: acc.institution ?? null,
+      isLiquid: acc.isLiquid,
+      includeInNetWorth: true,
+      color: null,
+      icon: null,
+      openingBalance: money(acc.opening),
+      openingDate: OPENING_DATE_ONLY,
     });
   }
 }
@@ -135,6 +115,8 @@ async function main() {
   const user = await seedUser();
   await seedAccounts(user.id);
   await seedFxRates();
+  const history = await seedHistory(user.id);
+  console.log(`Riwayat contoh: ${history.created} transaksi baru, ${history.skipped} sudah ada.`);
 
   const [categories, accounts, transactions] = await Promise.all([
     prisma.category.count({ where: { userId: user.id } }),
@@ -149,4 +131,4 @@ main()
     console.error(err);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.all([prisma.$disconnect(), db.$disconnect()]));
