@@ -13,3 +13,5 @@ storage/
 
 # Konfigurasi lokal Claude Code (tidak dipublikasikan)
 .claude/
+next-env.d.ts
+*.tsbuildinfo
