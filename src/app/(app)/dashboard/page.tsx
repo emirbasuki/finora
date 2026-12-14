@@ -1,19 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, LayoutDashboard, Minus, PiggyBank, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, LayoutDashboard, Minus, PiggyBank, Plus, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MoneyText } from "@/components/shared/money-text";
+import { ProgressBar } from "@/components/shared/progress-bar";
 import { PageHeader } from "@/components/shared/page-header";
 import { bucketLabel } from "@/lib/chart-labels";
 import { formatDate, PERIOD_LABELS } from "@/lib/dates";
-import { ACCOUNT_TYPE_LABELS, TRANSACTION_TYPE_LABELS } from "@/lib/finance-labels";
+import { ACCOUNT_TYPE_LABELS, BUDGET_STATUS_LABELS, TRANSACTION_TYPE_LABELS } from "@/lib/finance-labels";
 import { formatMoney, formatPercent, money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { requireUser } from "@/server/auth/session";
+import { ensureUserJobs } from "@/server/jobs/daily";
 import { db } from "@/server/db";
+import { listBudgetProgress, type BudgetProgress } from "@/server/modules/budgets/budgets.service";
 import { dashboardQuery } from "@/server/modules/dashboard/dashboard.schema";
 import { getDashboard } from "@/server/modules/dashboard/dashboard.service";
 import type { DashboardData } from "@/server/modules/dashboard/dashboard.types";
@@ -27,6 +30,7 @@ type Search = Record<string, string | string[] | undefined>;
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireUser(); // lihat aturan di requireUser(): setiap page memeriksa sesi sendiri
+  await ensureUserJobs(user.id);
 
   const accountCount = await db.account.count({ where: { userId: user.id } });
   if (accountCount === 0) {
@@ -51,7 +55,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     Object.entries(await searchParams).flatMap(([k, v]) => (typeof v === "string" && v !== "" ? [[k, v]] : [])),
   );
   const parsed = dashboardQuery.safeParse(raw);
-  const data = await getDashboard(user.id, parsed.success ? parsed.data : dashboardQuery.parse({}), { includeRecent: true });
+  const [data, budgets] = await Promise.all([
+    getDashboard(user.id, parsed.success ? parsed.data : dashboardQuery.parse({}), { includeRecent: true }),
+    listBudgetProgress(user.id),
+  ]);
+  // Kartu Budget: 4 budget yang periodenya sedang berjalan, yang paling mendekati/melewati batas dulu.
+  const topBudgets = budgets
+    .filter((b) => b.period.phase === "ACTIVE")
+    .sort((a, b) => b.ratio - a.ratio)
+    .slice(0, 4);
   const currency = data.baseCurrency;
   const periodText =
     data.period === "custom"
@@ -179,7 +191,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Card>
           <CardHeader>
             <CardTitle>Riwayat net worth</CardTitle>
-            <CardDescription>Posisi akhir bulan, dihitung ulang dari ledger. Nilai investasi menyusul di Tahap 8.</CardDescription>
+            <CardDescription>
+              Posisi akhir bulan, dihitung ulang dari ledger, termasuk sisa utang dan piutang. Nilai investasi menyusul di Tahap 8.
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {data.netWorthHistory.length === 0 ? (
@@ -198,20 +212,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Budget</CardTitle>
-            <CardDescription>Progres budget per kategori.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <EmptyState
-              icon={PiggyBank}
-              title="Budget belum tersedia"
-              description="Pembuatan budget mingguan/bulanan beserta progresnya hadir di Tahap 7."
-              className="p-6"
-            />
-          </CardContent>
-        </Card>
+        <BudgetCard budgets={topBudgets} />
       </div>
 
       <RecentTransactions items={data.recent ?? []} />
@@ -272,11 +273,31 @@ function WealthSection({ data }: { data: DashboardData }) {
             hint="Total aset − total liabilitas"
           />
         </div>
-        <StatCard title="Total aset" value={<MoneyText value={w.totalAssets} currency={currency} />} hint="Σ saldo akun yang positif" />
+        <StatCard
+          title="Total aset"
+          value={<MoneyText value={w.totalAssets} currency={currency} />}
+          hint={
+            money(w.debtReceivable).isZero() ? (
+              "Σ saldo akun yang positif"
+            ) : (
+              <>
+                Saldo positif + piutang <MoneyText value={w.debtReceivable} currency={currency} />
+              </>
+            )
+          }
+        />
         <StatCard
           title="Total liabilitas"
           value={<MoneyText value={w.totalLiabilities} currency={currency} />}
-          hint="Kartu kredit, paylater, saldo minus"
+          hint={
+            money(w.debtPayable).isZero() ? (
+              "Kartu kredit, paylater, saldo minus"
+            ) : (
+              <>
+                Kartu kredit, saldo minus + utang <MoneyText value={w.debtPayable} currency={currency} />
+              </>
+            )
+          }
         />
         <StatCard title="Total tabungan" value={<MoneyText value={w.totalSavings} currency={currency} />} hint="Akun bertipe Tabungan" />
         <StatCard
@@ -513,6 +534,67 @@ function RecentTransactions({ items }: { items: TransactionView[] }) {
                     showPlus={t.type !== "TRANSFER"}
                     className={cn("text-sm font-medium", t.type === "TRANSFER" && "text-muted-foreground")}
                   />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const BUDGET_TONE = { OK: "ok", WARNING: "warn", EXCEEDED: "danger" } as const;
+
+/** Kartu Budget: top 4 budget periode berjalan menurut rasio terpakai. */
+function BudgetCard({ budgets }: { budgets: BudgetProgress[] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Budget</CardTitle>
+        <CardDescription>Budget periode berjalan yang paling mendekati batas.</CardDescription>
+        <CardAction>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/budgets" />}>
+            Lihat semua
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        {budgets.length === 0 ? (
+          <EmptyState
+            icon={PiggyBank}
+            title="Belum ada budget berjalan"
+            description="Buat budget bulanan atau mingguan untuk memantau pengeluaran per kategori."
+            action={
+              <Button nativeButton={false} render={<Link href="/budgets" />}>
+                <Plus /> Buat budget
+              </Button>
+            }
+            className="p-6"
+          />
+        ) : (
+          <ul aria-label="Budget periode berjalan" className="space-y-4">
+            {budgets.map((b) => {
+              const percent = formatPercent(String(b.ratio), 0);
+              return (
+                <li key={b.id} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <Link href="/budgets" className="truncate font-medium hover:underline">
+                      {b.name}
+                    </Link>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {percent} · {BUDGET_STATUS_LABELS[b.status]}
+                    </span>
+                  </div>
+                  <ProgressBar
+                    ratio={b.ratio}
+                    tone={BUDGET_TONE[b.status]}
+                    label={`Budget ${b.name}`}
+                    valueText={`${percent} terpakai, ${BUDGET_STATUS_LABELS[b.status]}`}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    <MoneyText value={b.spent} currency={b.currency} /> dari <MoneyText value={b.amount} currency={b.currency} />
+                  </p>
                 </li>
               );
             })}

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { today } from "@/lib/dates";
 import { isTxPeriod, resolvePeriod } from "@/lib/transaction-period";
 import { requireUser } from "@/server/auth/session";
+import { ensureUserJobs } from "@/server/jobs/daily";
 import { listAccounts } from "@/server/modules/accounts/accounts.service";
 import { listCategories } from "@/server/modules/categories/categories.service";
 import { listTransactionsQuery } from "@/server/modules/transactions/transactions.schema";
@@ -14,6 +15,7 @@ type Search = Record<string, string | string[] | undefined>;
 
 export default async function TransactionsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireUser();
+  await ensureUserJobs(user.id);
   const raw = Object.fromEntries(
     Object.entries(await searchParams).flatMap(([k, v]) => (typeof v === "string" && v !== "" ? [[k, v]] : [])),
   ) as Record<string, string>;

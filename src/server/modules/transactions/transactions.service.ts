@@ -12,10 +12,12 @@ import {
   requireSystemCategory,
 } from "@/server/modules/categories/categories.service";
 import { DEFAULT_SYSTEM_KEYS } from "@/server/modules/categories/default-categories";
+import { markChecksStale, type TxSource } from "@/server/modules/ledger/write";
+import { onLedgerChanged } from "@/server/modules/notifications/ledger-hooks";
 import type { CreateTransactionInput, ListTransactionsQuery, TransactionInput } from "./transactions.schema";
 
 type Tx = Prisma.TransactionClient;
-type Source = "MANUAL" | "SHORTCUT" | "RECURRING" | "IMPORT" | "SYSTEM";
+type Source = TxSource;
 
 /** Tipe yang dikelola modul lain (investasi Tahap 8, utang Tahap 7): tidak diubah lewat API transaksi umum. */
 const MANAGED_TYPES = new Set(["INVESTMENT", "DEBT"]);
@@ -210,24 +212,6 @@ function nestedEntries(entries: PlannedEntry[]) {
   return entries.map((e) => ({ accountId: e.accountId, categoryId: e.categoryId, amount: e.amount.toFixed(4) }));
 }
 
-/**
- * Rekonsiliasi yang dicek pada/after tanggal perubahan tidak lagi bisa dipercaya: tandai STALE
- * agar pengguna mengecek ulang saldo akun tersebut.
- */
-async function markChecksStale(tx: Tx, userId: string, accountIds: Iterable<string>, fromDate: DateOnly) {
-  const ids = [...new Set(accountIds)];
-  if (ids.length === 0) return;
-  await tx.balanceCheck.updateMany({
-    where: {
-      userId,
-      accountId: { in: ids },
-      checkedDate: { gte: toDbDate(fromDate) },
-      status: { not: "STALE" },
-    },
-    data: { status: "STALE" },
-  });
-}
-
 async function writeFeeChild(
   tx: Tx,
   userId: string,
@@ -279,35 +263,7 @@ export async function createTransaction(
 
   let id: string;
   try {
-    id = await db.$transaction(async (tx) => {
-      const plan = await planEntries(tx, userId, input);
-      const created = await tx.transaction.create({
-        data: {
-          userId,
-          type: input.type,
-          transactionDate: toDbDate(input.date),
-          description: plan.description,
-          notes: input.notes,
-          source,
-          idempotencyKey: idempotencyKey ?? null,
-          entries: { create: nestedEntries(plan.entries) },
-        },
-        select: { id: true },
-      });
-      if (plan.fee) await writeFeeChild(tx, userId, created.id, input.date, plan.description, source, plan.fee);
-
-      const accountIds = [...plan.entries.map((e) => e.accountId), ...(plan.fee ? [plan.fee.accountId] : [])];
-      await markChecksStale(tx, userId, accountIds, input.date);
-      await writeAudit(tx, {
-        userId,
-        entityType: "transaction",
-        entityId: created.id,
-        action: "CREATE",
-        after: { ...input, description: plan.description },
-        source,
-      });
-      return created.id;
-    });
+    id = await db.$transaction((tx) => insertTransaction(tx, userId, input, { source, idempotencyKey }));
   } catch (err) {
     // Dua request dengan idempotencyKey sama datang bersamaan: yang kalah mengembalikan milik pemenang.
     if (idempotencyKey && isUniqueViolation(err)) {
@@ -317,9 +273,51 @@ export async function createTransaction(
     throw err;
   }
 
+  await onLedgerChanged(userId, [input.date]);
   const transaction = await getTransaction(userId, id);
   const possibleDuplicates = await findPossibleDuplicates(userId, transaction);
   return { transaction, replayed: false, possibleDuplicates };
+}
+
+/**
+ * Validasi + tulis satu transaksi (entry, biaya transfer, tanda rekonsiliasi STALE, audit).
+ * Wajib dipanggil di dalam $transaction pemanggil, sehingga job berulang bisa menggabungkannya
+ * dengan langkah lain secara atomik. Mengembalikan id transaksi.
+ */
+export async function insertTransaction(
+  tx: Tx,
+  userId: string,
+  input: TransactionInput,
+  opts: { source: Source; idempotencyKey?: string | null; recurringId?: string | null },
+): Promise<string> {
+  const plan = await planEntries(tx, userId, input);
+  const created = await tx.transaction.create({
+    data: {
+      userId,
+      type: input.type,
+      transactionDate: toDbDate(input.date),
+      description: plan.description,
+      notes: input.notes,
+      source: opts.source,
+      idempotencyKey: opts.idempotencyKey ?? null,
+      recurringId: opts.recurringId ?? null,
+      entries: { create: nestedEntries(plan.entries) },
+    },
+    select: { id: true },
+  });
+  if (plan.fee) await writeFeeChild(tx, userId, created.id, input.date, plan.description, opts.source, plan.fee);
+
+  const accountIds = [...plan.entries.map((e) => e.accountId), ...(plan.fee ? [plan.fee.accountId] : [])];
+  await markChecksStale(tx, userId, accountIds, input.date);
+  await writeAudit(tx, {
+    userId,
+    entityType: "transaction",
+    entityId: created.id,
+    action: "CREATE",
+    after: { ...input, description: plan.description },
+    source: opts.source,
+  });
+  return created.id;
 }
 
 function isUniqueViolation(err: unknown) {
@@ -376,17 +374,21 @@ async function loadEditable(tx: Tx, userId: string, id: string) {
       investmentTransaction: { select: { id: true } },
       debtPayment: { select: { id: true } },
       debtDisbursement: { select: { id: true } },
+      savingsContributions: { select: { id: true }, take: 1 },
     },
   });
   if (!row) throw Errors.notFound("Transaksi");
   if (MANAGED_TYPES.has(row.type) || row.investmentTransaction || row.debtPayment || row.debtDisbursement) {
     throw Errors.conflict("Transaksi ini dikelola modul investasi/utang. Ubah dari modul tersebut.");
   }
+  if (row.savingsContributions.length > 0) {
+    throw Errors.conflict("Transaksi ini dibuat dari tujuan tabungan. Ubah dari modul tujuan tabungan.");
+  }
   return row;
 }
 
 export async function updateTransaction(userId: string, id: string, input: TransactionInput): Promise<TransactionView> {
-  await db.$transaction(async (tx) => {
+  const oldDate = await db.$transaction(async (tx) => {
     const before = await loadEditable(tx, userId, id);
     if (before.parentId) {
       throw Errors.conflict("Ini biaya dari transaksi lain. Ubah biayanya lewat transaksi induknya.");
@@ -452,31 +454,55 @@ export async function updateTransaction(userId: string, id: string, input: Trans
       before: { date: oldDate, description: before.description, notes: before.notes, entries: before.entries },
       after: { ...input, description: plan.description },
     });
+    return oldDate;
   });
+  await onLedgerChanged(userId, [oldDate, input.date]);
   return getTransaction(userId, id);
 }
 
 /** Soft delete berantai: anak (biaya), rekonsiliasi terkait jadi STALE, audit log. */
 export async function deleteTransaction(userId: string, id: string): Promise<void> {
-  await db.$transaction(async (tx) => {
-    const row = await loadEditable(tx, userId, id);
-    if (row.parentId) {
-      throw Errors.conflict("Ini biaya dari transaksi lain. Hapus biayanya lewat transaksi induknya.");
-    }
-    const now = new Date();
-    await tx.transaction.updateMany({
-      where: { userId, OR: [{ id }, { parentId: id, deletedAt: null }] },
-      data: { deletedAt: now },
-    });
-    const accounts = [...row.entries.map((e) => e.accountId), ...row.children.flatMap((c) => c.entries.map((e) => e.accountId))];
-    await markChecksStale(tx, userId, accounts, fromDbDate(row.transactionDate));
-    await writeAudit(tx, { userId, entityType: "transaction", entityId: id, action: "DELETE" });
+  const date = await db.$transaction(async (tx) => softDeleteLoaded(tx, userId, id, await loadEditable(tx, userId, id)));
+  await onLedgerChanged(userId, [date]);
+}
+
+type EditableRow = Awaited<ReturnType<typeof loadEditable>>;
+
+async function softDeleteLoaded(tx: Tx, userId: string, id: string, row: EditableRow): Promise<DateOnly> {
+  if (row.parentId) {
+    throw Errors.conflict("Ini biaya dari transaksi lain. Hapus biayanya lewat transaksi induknya.");
+  }
+  const now = new Date();
+  await tx.transaction.updateMany({
+    where: { userId, OR: [{ id }, { parentId: id, deletedAt: null }] },
+    data: { deletedAt: now },
   });
+  const accounts = [...row.entries.map((e) => e.accountId), ...row.children.flatMap((c) => c.entries.map((e) => e.accountId))];
+  await markChecksStale(tx, userId, accounts, fromDbDate(row.transactionDate));
+  await writeAudit(tx, { userId, entityType: "transaction", entityId: id, action: "DELETE" });
+  return fromDbDate(row.transactionDate);
+}
+
+/**
+ * Soft delete transaksi yang dikelola modul lain (mis. transfer kontribusi tujuan tabungan) di dalam
+ * $transaction pemanggil: tetap menandai rekonsiliasi STALE dan menulis audit. Pemanggil wajib memanggil
+ * onLedgerChanged setelah commit bila perlu. Mengembalikan tanggal transaksi.
+ */
+export async function softDeleteManagedTransaction(tx: Tx, userId: string, id: string): Promise<DateOnly> {
+  const row = await tx.transaction.findFirst({
+    where: { id, userId, deletedAt: null },
+    include: {
+      entries: { select: { accountId: true, categoryId: true, amount: true } },
+      children: { where: { deletedAt: null }, include: { entries: { select: { accountId: true, categoryId: true } } } },
+    },
+  });
+  if (!row) throw Errors.notFound("Transaksi");
+  return softDeleteLoaded(tx, userId, id, row as EditableRow);
 }
 
 /** Memulihkan transaksi yang dihapus beserta anak yang terhapus bersamanya. */
 export async function restoreTransaction(userId: string, id: string): Promise<TransactionView> {
-  await db.$transaction(async (tx) => {
+  const date = await db.$transaction(async (tx) => {
     const row = await tx.transaction.findFirst({
       where: { id, userId, deletedAt: { not: null } },
       include: {
@@ -486,6 +512,14 @@ export async function restoreTransaction(userId: string, id: string): Promise<Tr
     });
     if (!row) throw Errors.notFound("Transaksi terhapus");
     if (row.parentId) throw Errors.conflict("Pulihkan lewat transaksi induknya.");
+    // Transaksi utang/pembayaran dikelola modul utang; memulihkannya dari sini merusak sisa utang.
+    if (MANAGED_TYPES.has(row.type) || row.idempotencyKey?.startsWith("debtpay:")) {
+      throw Errors.conflict("Transaksi ini dikelola modul investasi/utang. Pulihkan dari modul tersebut.");
+    }
+    // Transfer kontribusi tujuan: baris kontribusinya sudah dihapus, memulihkan transfer membuat uang pindah tanpa catatan tujuan.
+    if (row.idempotencyKey?.startsWith("goal:")) {
+      throw Errors.conflict("Transfer ini milik kontribusi tujuan tabungan yang sudah dihapus. Catat ulang kontribusinya dari halaman Tujuan Tabungan.");
+    }
 
     // Akun/kategori yang sudah diarsipkan tidak menghalangi pemulihan: riwayat tetap riwayat.
     const deletedAt = row.deletedAt!;
@@ -501,7 +535,9 @@ export async function restoreTransaction(userId: string, id: string): Promise<Tr
     const accounts = [...row.entries.map((e) => e.accountId), ...restoredChildren.flatMap((c) => c.entries.map((e) => e.accountId))];
     await markChecksStale(tx, userId, accounts, fromDbDate(row.transactionDate));
     await writeAudit(tx, { userId, entityType: "transaction", entityId: id, action: "RESTORE" });
+    return fromDbDate(row.transactionDate);
   });
+  await onLedgerChanged(userId, [date]);
   return getTransaction(userId, id);
 }
 

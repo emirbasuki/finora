@@ -25,6 +25,8 @@ import {
   granularityFor,
   netWorthPoints,
 } from "@/server/modules/dashboard/dashboard.service";
+import { createDebtSchema, debtPaymentSchema } from "@/server/modules/debts/debts.schema";
+import { addDebtPayment, createDebt, setDebtStatus } from "@/server/modules/debts/debts.service";
 import { deleteTransaction } from "@/server/modules/transactions/transactions.service";
 import { createAccount, createToken, deleteAccount, type TestAccount } from "../support/auth-helpers";
 import { call, catId, db, makeUser, mkAccount, mkTx, removeUsers } from "../support/finance";
@@ -34,7 +36,7 @@ const users: string[] = [];
 const accountsToDelete: string[] = [];
 const FX_CCY = "XTS";
 
-const FX_FIXTURE_CLEANUP = () => db.fxRate.deleteMany({ where: { baseCurrency: { in: [FX_CCY, "XTX"] } } });
+const FX_FIXTURE_CLEANUP = () => db.fxRate.deleteMany({ where: { baseCurrency: { in: [FX_CCY, "XTX", "XTD"] } } });
 
 beforeAll(FX_FIXTURE_CLEANUP);
 afterAll(async () => {
@@ -458,6 +460,8 @@ describe("skenario realistis (Maret 2026) vs perhitungan manual", () => {
       netWorth: m(0),
       totalSavings: m(0),
       investmentValue: m(0),
+      debtPayable: m(0),
+      debtReceivable: m(0),
     });
     expect(r.allocation).toEqual([]);
     expect(r.netWorthHistory).toEqual([]);
@@ -717,6 +721,8 @@ describe("user tanpa akun/transaksi", () => {
         netWorth: m(0),
         totalSavings: m(0),
         investmentValue: m(0),
+        debtPayable: m(0),
+        debtReceivable: m(0),
       });
       expect(r.flow).toMatchObject({ income: m(0), expense: m(0), net: m(0), savingRate: null });
       expect(r.flow.previous).toEqual({ income: m(0), expense: m(0), net: m(0), savingRate: null });
@@ -881,5 +887,87 @@ describe("GET /api/v1/dashboard", () => {
     expect(r.data.recent).toEqual([]);
     expect(r.data.expenseByCategory).toEqual([]);
     expect(r.data.flow.savingRate).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Utang & piutang di kekayaan (Tahap 7)
+// ---------------------------------------------------------------------------
+describe("kekayaan dengan utang & piutang", () => {
+  const debtOf = (userId: string, raw: Record<string, unknown>) =>
+    createDebt(userId, createDebtSchema.parse({ kind: "PAYABLE", counterparty: "KTA", startDate: "2026-02-10", ...raw }));
+
+  async function userWithBank(label: string) {
+    const userId = await makeUser(label);
+    users.push(userId);
+    const bank = (await mkAccount(userId, "BCA", { opening: "1000000", openingDate: "2025-12-31" })).id;
+    return { userId, bank };
+  }
+
+  it("sisa utang menambah liabilitas dan piutang menambah aset; titik riwayat sebelum startDate = 0", async () => {
+    const { userId, bank } = await userWithBank("dbt-w");
+    const kta = await debtOf(userId, { principal: "400000" });
+    await debtOf(userId, { kind: "RECEIVABLE", counterparty: "Budi", principal: "150000", startDate: "2026-03-01" });
+    await addDebtPayment(
+      userId,
+      kta.id,
+      debtPaymentSchema.parse({ accountId: bank, paymentDate: "2026-03-05", principalAmount: "100000" }),
+    );
+
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    expect(r.wealth.debtPayable).toBe(m(300_000));
+    expect(r.wealth.debtReceivable).toBe(m(150_000));
+    expect(r.wealth.totalLiabilities).toBe(m(300_000));
+    expect(r.wealth.totalAssets).toBe(m(900_000 + 150_000)); // kas 1jt − 100rb pembayaran pokok + piutang
+    expect(r.wealth.netWorth).toBe(m(900_000 + 150_000 - 300_000));
+    // Piutang bukan akun: tidak masuk grafik alokasi.
+    expect(r.allocation.reduce((s, a) => s + Number(a.amount), 0)).toBe(900_000);
+
+    const by = Object.fromEntries(r.netWorthHistory.map((p) => [p.date, p]));
+    expect(by["2026-01-31"]!.liabilities).toBe(m(0)); // sebelum startDate utang
+    expect(by["2026-01-31"]!.netWorth).toBe(m(1_000_000));
+    expect(by["2026-02-28"]!.liabilities).toBe(m(400_000)); // utang berjalan, belum ada pembayaran
+    expect(by["2026-02-28"]!.assets).toBe(m(1_000_000)); // piutang baru mulai 1 Mar
+    expect(by["2026-03-31"]!.liabilities).toBe(m(300_000));
+    expect(by["2026-03-31"]!.assets).toBe(m(900_000 + 150_000));
+    // Titik terakhir riwayat = angka kartu kekayaan.
+    expect(r.netWorthHistory.at(-1)!.netWorth).toBe(r.wealth.netWorth);
+
+    // Rentang yang berakhir sebelum utang dimulai: tidak ada utang.
+    const early = await getDashboard(userId, custom("2026-01-01", "2026-01-31"));
+    expect(early.wealth.debtPayable).toBe(m(0));
+    expect(early.wealth.totalLiabilities).toBe(m(0));
+  });
+
+  it("utang dihapusbukukan (WRITTEN_OFF) dikeluarkan dari kekayaan dan seluruh riwayat", async () => {
+    const { userId } = await userWithBank("dbt-wo");
+    const a = await debtOf(userId, { principal: "400000" });
+    const b = await debtOf(userId, { kind: "RECEIVABLE", counterparty: "Budi", principal: "50000" });
+    await setDebtStatus(userId, a.id, { status: "WRITTEN_OFF" });
+    await setDebtStatus(userId, b.id, { status: "WRITTEN_OFF" });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    expect(r.wealth.totalLiabilities).toBe(m(0));
+    expect(r.wealth.debtReceivable).toBe(m(0));
+    expect(r.wealth.netWorth).toBe(m(1_000_000));
+    expect(r.netWorthHistory.every((p) => p.liabilities === m(0) && p.assets === m(1_000_000))).toBe(true);
+  });
+
+  it("utang bermata uang asing dikonversi dengan kurs pada tanggal titik; tanpa kurs masuk missingRates", async () => {
+    await db.fxRate.createMany({
+      data: [
+        { baseCurrency: "XTD", quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
+        { baseCurrency: "XTD", quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-01T00:00:00Z") },
+      ],
+    });
+    const { userId } = await userWithBank("dbt-fx");
+    await debtOf(userId, { principal: "100", currency: "XTD" });
+    await debtOf(userId, { counterparty: "Tanpa kurs", principal: "70", currency: "XTX" });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    const by = Object.fromEntries(r.netWorthHistory.map((p) => [p.date, p]));
+    expect(by["2026-02-28"]!.liabilities).toBe(m(100 * 10));
+    expect(by["2026-03-31"]!.liabilities).toBe(m(100 * 20));
+    expect(r.wealth.debtPayable).toBe(m(2000));
+    expect(r.missingRates).toContain("XTX");
+    expect(r.missingRates).not.toContain("XTD");
   });
 });

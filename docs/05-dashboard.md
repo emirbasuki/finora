@@ -18,8 +18,8 @@ Semua angka dihitung langsung dari ledger (tabel `transaction_entries` + `transa
 | Kartu | Rumus |
 |---|---|
 | Net worth | Total aset − total liabilitas |
-| Total aset | Σ saldo akun yang positif |
-| Total liabilitas | Σ (−saldo) akun yang negatif (kartu kredit, paylater, rekening/e-wallet minus) |
+| Total aset | Σ saldo akun yang positif + Σ sisa piutang |
+| Total liabilitas | Σ (−saldo) akun yang negatif (kartu kredit, paylater, rekening/e-wallet minus) + Σ sisa utang |
 | Total tabungan | Σ saldo akun bertipe Tabungan |
 | Nilai investasi | Σ saldo akun bertipe Investasi (kas di RDN). Nilai portofolio menyusul di Tahap 8 |
 
@@ -32,6 +32,8 @@ Semua angka dihitung langsung dari ledger (tabel `transaction_entries` + `transa
 | Arus kas bersih | Pemasukan − pengeluaran |
 | Saving rate | Arus kas bersih ÷ pemasukan; "–" bila pemasukan 0 |
 
+**Utang & piutang (Tahap 7).** Sisa utang/piutang = `pokok − Σ pokok pembayaran` pada tanggal posisi (0 sebelum `start_date`), dikonversi dengan kurs pada tanggal itu; utang berstatus dihapusbukukan (`WRITTEN_OFF`) dikeluarkan, termasuk dari seluruh titik riwayat. Tidak terhitung dobel: pencairan menambah saldo akun **dan** sisa utang, jadi net worth tidak berubah; utang tanpa pencairan menurunkan net worth sebesar pokok. Respons memuat `wealth.debtPayable` dan `wealth.debtReceivable` (sudah termasuk dalam total liabilitas/aset). Pembayaran pokok bukan pengeluaran (hanya bunga yang masuk arus kas). Piutang tidak masuk grafik alokasi aset. Rumus dan aturan pencatatan: [06-perencanaan.md](06-perencanaan.md#3-utang--piutang).
+
 Transfer antar akun sendiri dan penyesuaian (saldo awal, selisih rekonsiliasi) tidak pernah dihitung sebagai pemasukan/pengeluaran.
 
 ## Grafik
@@ -42,8 +44,11 @@ Transfer antar akun sendiri dan penyesuaian (saldo awal, selisih rekonsiliasi) t
 | Arus kas bulanan | Arus kas bersih 12 bulan yang berakhir di bulan akhir periode; merah = defisit |
 | Pengeluaran per kategori | Subkategori digabung ke induk; 5 terbesar + "Lainnya" |
 | Alokasi aset | Saldo positif per jenis akun |
-| Riwayat net worth | Akhir tiap bulan (12 bulan), titik terakhir = `asOf`; bulan sebelum ada data tidak ditampilkan |
-| Budget | Hadir di Tahap 7 |
+| Riwayat net worth | Akhir tiap bulan (12 bulan), titik terakhir = `asOf`, sudah termasuk sisa utang/piutang pada tiap titik; bulan sebelum ada data tidak ditampilkan |
+
+## Kartu Budget
+
+Menampilkan hingga 4 budget (tidak diarsipkan) yang periodenya **sedang berjalan** (fase Berjalan), diurutkan dari rasio terpakai tertinggi: nama, bar progres dengan teks persen dan status (Aman / Hampir habis / Terlampaui), serta terpakai dari batas. Kartu bertaut ke `/budgets`; bila belum ada budget berjalan tampil ajakan "Buat budget". Rumus: [06-perencanaan.md](06-perencanaan.md#1-budget). Kartu ini tidak termasuk di respons API dashboard (gunakan `GET /api/v1/budgets` dengan scope `planning:read`).
 
 Setiap grafik punya "Lihat sebagai tabel" berisi angka persisnya. Warna grafik memakai palet yang sudah divalidasi untuk buta warna; arti warna juga selalu ditulis (legenda, tooltip, tabel).
 

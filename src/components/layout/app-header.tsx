@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { findNavItem } from "./nav-items";
+import { NotificationBell } from "./notification-bell";
 
 export function AppHeader() {
   const pathname = usePathname();
@@ -14,6 +15,7 @@ export function AppHeader() {
       <SidebarTrigger className="-ml-1 hidden md:inline-flex" />
       <Separator orientation="vertical" className="mr-1 hidden h-4 md:block" />
       <h1 className="text-sm font-medium">{title}</h1>
+      <NotificationBell />
     </header>
   );
 }

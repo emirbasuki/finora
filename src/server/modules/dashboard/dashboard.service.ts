@@ -6,7 +6,6 @@ import {
   compareDates,
   diffInDays,
   endOfMonth,
-  fromDbDate,
   startOfMonth,
   startOfWeek,
   today,
@@ -16,6 +15,8 @@ import {
 } from "@/lib/dates";
 import { money, safeRatio, toApiString, ZERO, type Money } from "@/lib/money";
 import { db } from "@/server/db";
+import { loadRates, type RateLookup } from "@/server/modules/fx/rates";
+import { getDebtBalances, type DebtBalance } from "@/server/modules/debts/debts.service";
 import { getAccountBalances } from "@/server/modules/ledger/balances";
 import { listTransactionsQuery } from "@/server/modules/transactions/transactions.schema";
 import { listTransactions } from "@/server/modules/transactions/transactions.service";
@@ -85,46 +86,6 @@ export function comparablePrevious(range: DateRange, previous: DateRange, now: D
   const end = addDays(previous.start, elapsed);
   if (compareDates(end, previous.end) >= 0) return { range: previous, truncated: false };
   return { range: { start: previous.start, end }, truncated: true };
-}
-
-// ---------------------------------------------------------------------------
-// Kurs
-// ---------------------------------------------------------------------------
-
-type RateLookup = (currency: string, date: DateOnly) => Money | null;
-
-/**
- * Kurs `currency → base` pada tanggal tertentu: kurs terakhir pada/sebelum tanggal itu.
- * Untuk tanggal sebelum kurs pertama tercatat, dipakai kurs paling awal (lebih baik daripada 0).
- * null = mata uang itu belum punya kurs sama sekali.
- */
-async function loadRates(currencies: Iterable<string>, base: string): Promise<RateLookup> {
-  const foreign = [...new Set(currencies)].filter((c) => c !== base);
-  const rows =
-    foreign.length === 0
-      ? []
-      : await db.fxRate.findMany({
-          where: { baseCurrency: { in: foreign }, quoteCurrency: base },
-          orderBy: { asOfDate: "asc" },
-          select: { baseCurrency: true, asOfDate: true, rate: true },
-        });
-  const byCurrency = new Map<string, { date: DateOnly; rate: Money }[]>();
-  for (const r of rows) {
-    const list = byCurrency.get(r.baseCurrency) ?? [];
-    list.push({ date: fromDbDate(r.asOfDate), rate: money(r.rate.toString()) });
-    byCurrency.set(r.baseCurrency, list);
-  }
-  return (currency, date) => {
-    if (currency === base) return money(1);
-    const list = byCurrency.get(currency);
-    if (!list || list.length === 0) return null;
-    let picked = list[0]!.rate;
-    for (const item of list) {
-      if (compareDates(item.date, date) <= 0) picked = item.rate;
-      else break;
-    }
-    return picked;
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -261,7 +222,10 @@ type WealthAccount = { id: string; type: AccountType; currency: string };
 /**
  * Total aset = Σ max(saldo, 0); total liabilitas = Σ max(−saldo, 0) (docs §6).
  * Kartu kredit yang lebih bayar otomatis jadi aset; rekening minus otomatis jadi liabilitas.
- * Nilai pasar investasi & sisa utang/piutang menyusul di Tahap 7–8.
+ * Sisa utang (PAYABLE) menambah liabilitas dan sisa piutang (RECEIVABLE) menambah aset; keduanya sudah
+ * dalam mata uang dasar pada tanggal `date`. Tidak dobel: uang pinjaman yang masuk ke akun menambah
+ * saldo akun DAN sisa utang, jadi net worth tidak berubah saat pencairan.
+ * Nilai pasar investasi menyusul di Tahap 8.
  */
 function computeWealth(
   accounts: WealthAccount[],
@@ -269,9 +233,10 @@ function computeWealth(
   date: DateOnly,
   rate: RateLookup,
   missing: Set<string>,
+  debt: DebtBalance,
 ) {
-  let assets = ZERO;
-  let liabilities = ZERO;
+  let assets = debt.receivable;
+  let liabilities = debt.payable;
   let savings = ZERO;
   let investment = ZERO;
   const byType = new Map<AccountType, Money>();
@@ -293,7 +258,7 @@ function computeWealth(
     if (a.type === "SAVINGS") savings = savings.plus(value);
     if (a.type === "INVESTMENT") investment = investment.plus(value);
   }
-  return { assets, liabilities, savings, investment, byType };
+  return { assets, liabilities, savings, investment, byType, debtPayable: debt.payable, debtReceivable: debt.receivable };
 }
 
 async function netWorthHistory(
@@ -302,6 +267,7 @@ async function netWorthHistory(
   asOf: DateOnly,
   rate: RateLookup,
   missing: Set<string>,
+  debts: Map<DateOnly, DebtBalance>,
 ): Promise<NetWorthPoint[]> {
   if (accounts.length === 0) return [];
   const points = netWorthPoints(asOf);
@@ -317,7 +283,7 @@ async function netWorthHistory(
   for (const r of rows) perPoint.get(r.d)?.set(r.account_id, money(r.balance));
 
   const history = points.map((date) => {
-    const w = computeWealth(accounts, perPoint.get(date)!, date, rate, missing);
+    const w = computeWealth(accounts, perPoint.get(date)!, date, rate, missing, debts.get(date)!);
     return {
       date,
       assets: toApiString(w.assets),
@@ -366,15 +332,20 @@ export async function getDashboard(
     end: [range.end, previous.range.end, cashFlowRange.end].sort().at(-1) as DateOnly,
   };
 
+  // Sisa utang/piutang per titik riwayat (titik terakhir = asOf), kurs pada tanggal titik.
+  const points = netWorthPoints(asOf);
+  const debtData = await getDebtBalances(userId, points, baseCurrency);
+  for (const c of debtData.missing) missing.add(c);
+
   const [balances, rawFlows, history, recent] = await Promise.all([
     getAccountBalances(userId, { accountIds: accounts.map((a) => a.id), asOf }),
     flowRows(userId, flowRange),
-    netWorthHistory(userId, accounts, asOf, rate, missing),
+    netWorthHistory(userId, accounts, asOf, rate, missing, debtData.balances),
     opts.includeRecent ? listTransactions(userId, listTransactionsQuery.parse({ pageSize: "8" })) : null,
   ]);
   const flows = convertRows(rawFlows, rate, missing);
 
-  const wealth = computeWealth(accounts, balances, asOf, rate, missing);
+  const wealth = computeWealth(accounts, balances, asOf, rate, missing, debtData.balances.get(asOf)!);
   const allocationTotal = [...wealth.byType.values()].reduce((s, v) => s.plus(v), ZERO);
   const allocation: AllocationSlice[] = [...wealth.byType.entries()]
     .map(([type, amount]) => ({ type, amount: toApiString(amount), share: amount.dividedBy(allocationTotal).toNumber() }))
@@ -393,6 +364,8 @@ export async function getDashboard(
       netWorth: toApiString(wealth.assets.minus(wealth.liabilities)),
       totalSavings: toApiString(wealth.savings),
       investmentValue: toApiString(wealth.investment),
+      debtPayable: toApiString(wealth.debtPayable),
+      debtReceivable: toApiString(wealth.debtReceivable),
     },
     flow: { ...summarize(flows, range), previous: summarize(flows, previous.range) },
     granularity,
