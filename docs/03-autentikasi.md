@@ -10,7 +10,7 @@
 | Login | Email + password (hash scrypt bawaan Better Auth), minimal 10 karakter |
 | Sesi | Disimpan di tabel `auth_sessions`, cookie `finora.session_token` (HttpOnly, SameSite=Lax, Secure di HTTPS). Berlaku 30 hari, diperpanjang otomatis. Bisa dicabut kapan saja. |
 | Rate limit | Disimpan di `auth_rate_limits`. Per IP: login 5×/menit, daftar 5×/jam, ganti password 5×/menit. Per email (tidak bergantung IP): 10 percobaan login / 15 menit, direset saat login berhasil (`login-throttle.ts`). |
-| Registrasi | `ALLOW_REGISTRATION`. Bila tidak diisi: terbuka di development, **tertutup di production**. Untuk pemakaian pribadi: buka sementara, daftar sekali, lalu tutup lagi. |
+| Registrasi | `ALLOW_REGISTRATION`. Bila tidak diisi: terbuka di development, **tertutup di production**. Untuk pemakaian pribadi: buka sementara, daftar sekali, lalu tutup lagi. Di Vercel: set `ALLOW_REGISTRATION=true`, daftar, ubah ke `false`, lalu **Redeploy** (env hanya berlaku pada deploy baru) dan pastikan `/register` menolak ([09-deploy.md](09-deploy.md#5-akun-pertama-dan-menutup-pendaftaran)). |
 | Data awal user baru | Hook `user.create.after` → `initializeUserData()`: profil + 30 kategori bawaan. `requireUser()` memanggil ulang secara idempoten bila hook gagal. |
 | Token API | Tabel `api_tokens` sendiri: hanya hash SHA-256 yang disimpan, ada scope, masa berlaku, dan pencabutan |
 
@@ -77,7 +77,7 @@ Aturan:
 | Variabel | Keterangan |
 |---|---|
 | `BETTER_AUTH_SECRET` | Minimal 32 karakter acak (`openssl rand -base64 32`). Mengganti nilai ini mengeluarkan semua sesi. |
-| `BETTER_AUTH_URL` | Origin aplikasi, dipakai untuk cek CSRF dan cookie Secure. Harus sama persis dengan alamat yang dibuka di browser. |
+| `BETTER_AUTH_URL` | Origin aplikasi, dipakai untuk cek CSRF dan cookie Secure. Harus sama persis dengan alamat yang dibuka di browser. Di production wajib `https` (kecuali localhost) dan hanya satu domain yang dipakai, mis. `https://nama-proyek.vercel.app`; domain deployment berhash atau `http://` akan gagal login. |
 | `ALLOW_REGISTRATION` | `true` / `false` |
 | `SEED_USER_PASSWORD` | Password user dev `dev@finora.local` untuk `pnpm db:seed` |
 | `AUTH_TRUSTED_PROXIES` | Opsional. IP/CIDR reverse proxy, dipisah koma |

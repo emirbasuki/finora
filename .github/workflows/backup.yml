@@ -1,0 +1,34 @@
+name: Backup database
+
+on:
+  schedule:
+    - cron: "30 18 * * *" # 01:30 WIB setiap hari
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Backup ke R2
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_BACKUP_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          # Opsional: salin lampiran. Kosongkan secret ini bila tidak dipakai.
+          R2_ATTACHMENTS_BUCKET: ${{ secrets.R2_ATTACHMENTS_BUCKET }}
+          R2_ATTACHMENTS_ACCESS_KEY_ID: ${{ secrets.R2_ATTACHMENTS_ACCESS_KEY_ID }}
+          R2_ATTACHMENTS_SECRET_ACCESS_KEY: ${{ secrets.R2_ATTACHMENTS_SECRET_ACCESS_KEY }}
+        run: bash scripts/backup/backup.sh

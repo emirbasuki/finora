@@ -96,7 +96,7 @@ Masalah nyata yang memicu proyek ini: **saldo di aplikasi finance tidak pernah c
 | Logging | pino (JSON) | Terstruktur, ada `requestId`. Tanpa data sensitif di log. |
 | Error | `AppError(code, status, details)` → respons `{ error: { code, message, details } }` | Konsisten untuk UI dan Shortcut. |
 | Job terjadwal | Route `/api/cron/*` dilindungi `CRON_SECRET` | Jalan di Vercel Cron atau cron VPS; idempoten. |
-| Lampiran | Interface `StorageProvider` (lokal saat dev, S3/R2 saat prod) | Bisa diganti tanpa mengubah modul transaksi. |
+| Lampiran | Interface `FileStorage` (`src/server/lib/storage.ts`): disk lokal saat dev (`STORAGE_DRIVER=local`), Cloudflare R2 saat prod (`STORAGE_DRIVER=r2`, API S3 via `aws4fetch`, tanpa AWS SDK) | Bisa diganti tanpa mengubah modul transaksi. Batas 4 MB per lampiran karena body fungsi Vercel maks 4,5 MB. |
 | Harga pasar | Interface `PriceProvider` (v1: `ManualPriceProvider`) | API pasar bisa ditambahkan nanti tanpa mengubah perhitungan. |
 | Insight | Interface `InsightRule` (v1: rule-based) | Mesin AI nanti cukup jadi implementasi lain. |
 | Export | `exceljs` (.xlsx), `@react-pdf/renderer` (PDF) | |
@@ -355,7 +355,7 @@ Setiap tahap mengikuti alur agent di `.claude/agents`: **planner → coder → t
 | **7. Budget, goal, utang, recurring** ✅ | Budget (mingguan/bulanan/custom) + notifikasi, savings goal, utang/piutang + jadwal cicilan, transaksi berulang + cron | Test rumus budget/goal/utang; job recurring idempoten |
 | **8. Investment tracker** ✅ | Aset, buy/sell/dividen/split, harga & kurs manual, avg cost, realized/unrealized P/L, alokasi | Test replay posisi termasuk kasus jual sebagian, split, koreksi transaksi lama |
 | **9. Analitik, insight, laporan** ✅ | Metrik kesehatan keuangan, perbandingan bulanan/tahunan, net worth history, insight rule-based, export PDF/Excel, endpoint Power Query | Setiap metrik menampilkan rumusnya; export terbuka benar di Excel |
-| **10. Testing & deployment** | E2E Playwright, audit keamanan (`/security-review`), backup DB terjadwal, deploy | App online, backup teruji dipulihkan, Shortcut jalan di jaringan seluler |
+| **10. Testing & deployment** (berjalan) | E2E Playwright, audit keamanan (`/security-review`), backup DB terjadwal, deploy. Panduan: [09-deploy.md](09-deploy.md) | App online, backup teruji dipulihkan, Shortcut jalan di jaringan seluler |
 
 Di luar cakupan v1 (Fase 6 spesifikasi): asisten AI, scan struk, API pasar/bank, multi-user penuh. Arsitektur di atas sudah menyiapkan titik masuknya (`InsightRule`, `PriceProvider`, `StorageProvider`, `user_id` di semua tabel).
 
@@ -364,7 +364,7 @@ Di luar cakupan v1 (Fase 6 spesifikasi): asisten AI, scan struk, API pasar/bank,
 ## 9. Pertanyaan terbuka (dengan default yang saya usulkan)
 
 1. **Hosting.** Back Tap dari iPhone hanya bisa jalan kalau app bisa diakses dari HP.
-   Default: **Vercel (app) + Neon (PostgreSQL) + Cloudflare R2 (lampiran)**, semua ada paket gratis. Alternatif: VPS dengan Docker, atau jalan di laptop + Tailscale (HP hanya bisa mencatat saat laptop menyala).
+   **Diputuskan (Tahap 10): Vercel Hobby (app, region Singapura) + Neon (PostgreSQL 17, AWS Singapura) + Cloudflare R2 (lampiran dan backup)**, semua paket gratis, domain `*.vercel.app`. Mulai dari database kosong. Backup `pg_dump` terenkripsi harian ke R2 lewat GitHub Actions, dengan uji restore mingguan. Langkah pemasangan: [09-deploy.md](09-deploy.md). (Alternatif yang tidak dipilih: VPS dengan Docker, atau laptop + Tailscale.)
 2. **Bahasa antarmuka.** Default: **Bahasa Indonesia**, kode & nama tabel dalam Bahasa Inggris.
 3. **Kategori default.** Default: daftar dari spesifikasi diterjemahkan, ditambah *Biaya Admin & Bank* dan *Bunga*. Kategori “Top Up” sengaja tidak dibuat karena top up sudah ditangani tipe TRANSFER.
 4. **Nama config di `.claude/launch.json`** masih `umkm-dev` (sisa proyek lain). Akan diganti menjadi `finora-dev` di Tahap 3.

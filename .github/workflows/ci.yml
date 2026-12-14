@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  # Catatan: push ke branch yang punya PR ke main menjalankan job check dua kali (push + pull_request).
+  # Diterima agar setiap branch tetap diperiksa walau belum ada PR-nya.
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Nilai dummy khusus CI; bukan rahasia.
+  DATABASE_URL: postgresql://finora:finora_ci_password@localhost:5432/finora
+  BETTER_AUTH_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
+  BETTER_AUTH_URL: http://localhost:3000
+
+jobs:
+  check:
+    name: Lint, typecheck, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: finora
+          POSTGRES_PASSWORD: finora_ci_password
+          POSTGRES_DB: finora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U finora -d finora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # Unit + integrasi (database finora_test dibuat otomatis oleh global-setup).
+      - run: pnpm test
+
+  e2e:
+    name: E2E (Chromium)
+    # E2E lambat: hanya untuk PR ke main dan jalankan manual.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: finora
+          POSTGRES_PASSWORD: finora_ci_password
+          POSTGRES_DB: finora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U finora -d finora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Server database untuk membuat ulang database finora_e2e (lihat tests/e2e/config.ts).
+      E2E_ADMIN_DATABASE_URL: postgresql://finora:finora_ci_password@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npx playwright install --with-deps chromium
+      # setup + chromium + smoke; webServer (build + start di port 3100) diatur playwright.config.ts.
+      - run: pnpm e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

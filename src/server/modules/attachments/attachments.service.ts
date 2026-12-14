@@ -6,7 +6,7 @@ import { logger } from "@/server/lib/logger";
 import { storage } from "@/server/lib/storage";
 import { writeAudit } from "@/server/modules/audit/audit";
 
-export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_TRANSACTION = 5;
 
 export type AttachmentView = {
@@ -73,7 +73,7 @@ export async function addAttachment(
 ): Promise<AttachmentView> {
   if (file.bytes.byteLength === 0) throw Errors.validation("File kosong.");
   if (file.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-    throw new AppError("PAYLOAD_TOO_LARGE", "Ukuran lampiran maksimal 5 MB.");
+    throw new AppError("PAYLOAD_TOO_LARGE", "Ukuran lampiran maksimal 4 MB.");
   }
   const mimeType = sniffMimeType(file.bytes);
   if (!mimeType) throw Errors.validation("Jenis file tidak didukung. Gunakan JPG, PNG, WEBP, HEIC, atau PDF.");

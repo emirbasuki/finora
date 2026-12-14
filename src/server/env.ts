@@ -40,8 +40,35 @@ const envSchema = z
     STORAGE_DIR: z.string().trim().min(1).default("storage/uploads"),
     /** Rahasia pemanggil cron harian (Authorization: Bearer ...). Kosong = endpoint cron nonaktif (503). */
     CRON_SECRET: z.string().min(32, "CRON_SECRET minimal 32 karakter").optional(),
+    /** Penyimpanan lampiran: local (disk) atau r2 (Cloudflare R2). Di Vercel wajib r2. */
+    STORAGE_DRIVER: z.enum(["local", "r2"]).default("local"),
+    /** Kredensial & bucket R2 (wajib bila STORAGE_DRIVER=r2). Token hak minimum: Object Read & Write pada satu bucket. */
+    R2_ACCOUNT_ID: z.string().regex(/^[0-9a-f]{32}$/i, "R2_ACCOUNT_ID harus 32 karakter hex").optional(),
+    R2_ACCESS_KEY_ID: z.string().min(1).optional(),
+    R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+    R2_BUCKET: z.string().min(1).optional(),
+    /** Override endpoint S3 R2 (opsional; default https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com). */
+    R2_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+    /** Diisi otomatis oleh Vercel ("1"). */
+    VERCEL: z.string().optional(),
   })
   .superRefine((v, ctx) => {
+    const add = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (v.STORAGE_DRIVER === "r2") {
+      if (!v.R2_ACCOUNT_ID && !v.R2_ENDPOINT) add("R2_ACCOUNT_ID", "wajib diisi (atau R2_ENDPOINT) bila STORAGE_DRIVER=r2");
+      if (!v.R2_ACCESS_KEY_ID) add("R2_ACCESS_KEY_ID", "wajib diisi bila STORAGE_DRIVER=r2");
+      if (!v.R2_SECRET_ACCESS_KEY) add("R2_SECRET_ACCESS_KEY", "wajib diisi bila STORAGE_DRIVER=r2");
+      if (!v.R2_BUCKET) add("R2_BUCKET", "wajib diisi bila STORAGE_DRIVER=r2");
+    }
+    if (v.NODE_ENV === "production" && v.VERCEL === "1") {
+      if (v.STORAGE_DRIVER !== "r2") add("STORAGE_DRIVER", "harus r2 di Vercel (disk serverless tidak permanen)");
+      if (!v.CRON_SECRET) add("CRON_SECRET", "wajib diisi di production Vercel (cron harian)");
+    }
+    if (v.NODE_ENV === "production") {
+      const u = URL.canParse(v.BETTER_AUTH_URL) ? new URL(v.BETTER_AUTH_URL) : null;
+      const loopback = u && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+      if (u && u.protocol !== "https:" && !loopback) add("BETTER_AUTH_URL", "harus https di production (kecuali localhost/127.0.0.1)");
+    }
     if (v.NODE_ENV === "production" && v.BETTER_AUTH_SECRET === PLACEHOLDER_SECRET) {
       ctx.addIssue({
         code: "custom",

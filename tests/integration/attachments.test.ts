@@ -204,7 +204,7 @@ describe("unggah lewat HTTP", () => {
     expect(json.status).toBe(400);
   });
 
-  it("batas ukuran: tepat 5 MB diterima, 5 MB + 1 byte → 413, jauh lebih besar → 413; tidak ada file tersisa", async () => {
+  it("batas ukuran: tepat 4 MB diterima, 4 MB + 1 byte → 413, jauh lebih besar → 413; tidak ada file tersisa", async () => {
     const t1 = await newTx(A);
     const exact = JPEG(MAX_ATTACHMENT_BYTES);
     expect((await upload(t1, { name: "pas.jpg", bytes: exact })).status).toBe(201);
@@ -214,7 +214,7 @@ describe("unggah lewat HTTP", () => {
     const over = await upload(t2, { name: "lebih.jpg", bytes: JPEG(MAX_ATTACHMENT_BYTES + 1) });
     expect(over.status).toBe(413);
     expect(over.error.code).toBe("PAYLOAD_TOO_LARGE");
-    expect(over.error.message).toMatch(/5 MB/);
+    expect(over.error.message).toMatch(/4 MB/);
     const huge = await upload(t2, { name: "besar.jpg", bytes: JPEG(MAX_ATTACHMENT_BYTES + 100_000) });
     expect(huge.status).toBe(413);
     expect(huge.error.message).toMatch(/melebihi batas/i);

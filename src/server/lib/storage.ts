@@ -2,23 +2,17 @@ import "server-only";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { env } from "@/server/env";
+import { createR2Storage } from "@/server/lib/storage-r2";
+import { assertValidKey, type FileStorage } from "@/server/lib/storage-types";
 
 /**
- * Penyimpanan file lampiran. Implementasi saat ini: disk lokal (STORAGE_DIR).
- * Catatan deploy: di Vercel/serverless disk tidak permanen; ganti dengan object storage
- * (S3/R2) lewat interface yang sama di Tahap 10.
+ * Penyimpanan file lampiran. Driver dipilih lewat STORAGE_DRIVER: disk lokal (STORAGE_DIR, default)
+ * atau Cloudflare R2 (wajib di Vercel karena disk serverless tidak permanen).
  */
-export interface FileStorage {
-  put(key: string, data: Uint8Array): Promise<void>;
-  get(key: string): Promise<Uint8Array | null>;
-  delete(key: string): Promise<void>;
-}
-
-/** Key dibuat server: "<uuid user>/<uuid file>". Selain itu ditolak (mencegah path traversal). */
-const KEY_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
+export { assertValidKey, KEY_RE, type FileStorage } from "@/server/lib/storage-types";
 
 function resolveKey(key: string): string {
-  if (!KEY_RE.test(key)) throw new Error("storage key tidak valid");
+  assertValidKey(key);
   const root = path.resolve(env().STORAGE_DIR);
   const full = path.resolve(root, key);
   if (!full.startsWith(root + path.sep)) throw new Error("storage key di luar folder penyimpanan");
@@ -44,4 +38,28 @@ export const localStorage: FileStorage = {
   },
 };
 
-export const storage: FileStorage = localStorage;
+let driver: FileStorage | undefined;
+
+/** Driver dipilih saat panggilan pertama (bukan saat import) agar env divalidasi lazy seperti modul lain. */
+function activeDriver(): FileStorage {
+  if (!driver) {
+    const e = env();
+    driver =
+      e.STORAGE_DRIVER === "r2"
+        ? createR2Storage({
+            accountId: e.R2_ACCOUNT_ID,
+            accessKeyId: e.R2_ACCESS_KEY_ID!,
+            secretAccessKey: e.R2_SECRET_ACCESS_KEY!,
+            bucket: e.R2_BUCKET!,
+            endpoint: e.R2_ENDPOINT,
+          })
+        : localStorage;
+  }
+  return driver;
+}
+
+export const storage: FileStorage = {
+  put: (key, data) => activeDriver().put(key, data),
+  get: (key) => activeDriver().get(key),
+  delete: (key) => activeDriver().delete(key),
+};

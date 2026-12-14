@@ -5,7 +5,7 @@ Tujuan: mencatat pengeluaran dalam ±5 detik. Ketuk dua kali bagian belakang iPh
 ## 1. Syarat
 
 - Finora bisa dijangkau dari iPhone:
-  - **Sudah di-deploy** (Tahap 10), atau
+  - **Sudah di-deploy** (Tahap 10, lihat [09-deploy.md](09-deploy.md)). Pakai alamat production `https://NAMA-PROYEK.vercel.app` sebagai `ALAMAT-FINORA` di semua URL di bawah. Token dibuat ulang di production (database production terpisah dari lokal). Setelah mengganti URL, **uji dengan Wi-Fi iPhone dimatikan** (data seluler), termasuk lewat Back Tap; request pertama setelah lama idle bisa lambat beberapa detik. Atau
   - **Satu Wi-Fi dengan laptop**: jalankan `pnpm dev`, lalu pakai alamat *Network* yang tampil di terminal (mis. `http://192.168.1.10:3000`). Hanya untuk mencoba; di luar rumah tidak bisa.
 - Token API dari **Pengaturan → Token API** dengan hak akses:
   - `transactions:write` (wajib) untuk mencatat transaksi dan mengambil daftar akun/kategori
