@@ -25,7 +25,7 @@ Masalah nyata yang memicu proyek ini: **saldo di aplikasi finance tidak pernah c
 | **Tipe transaksi `ADJUSTMENT`** | Saldo awal & koreksi rekonsiliasi tidak boleh terhitung sebagai pemasukan/pengeluaran. |
 | **Biaya transfer** (mis. BI-FAST Rp2.500) | Transfer antarbank sering ada biaya admin; dicatat sebagai pengeluaran terpisah yang terhubung ke transfer. |
 | **`fx_rates`** | Saham AS dan kripto berdenominasi USD, jadi net worth butuh kurs sejak fase investasi. |
-| **`net_worth_snapshots`** | Riwayat net worth butuh nilai investasi di masa lalu; menyimpan snapshot harian jauh lebih andal daripada menghitung ulang. |
+| **`net_worth_snapshots`** | Riwayat net worth butuh nilai investasi di masa lalu; menyimpan snapshot harian jauh lebih andal daripada menghitung ulang. (Keputusan Tahap 9: riwayat tetap dihitung ulang dari ledger, tabel ini tidak dipakai; lihat [08-analitik.md](08-analitik.md#9-keputusan-tidak-memakai-snapshot).) |
 | **`audit_logs` + soft delete** | Data historis harus bisa diaudit. |
 | **Excel via Power Query** | Selain export .xlsx, Excel bisa menarik data langsung dari endpoint ber-token dan di-*refresh* (“connect ke Excel”). |
 
@@ -71,12 +71,12 @@ Masalah nyata yang memicu proyek ini: **saldo di aplikasi finance tidak pernah c
  │  app/(app)/*  Server Components ──┐        app/api/v1/*  Route Handlers   │
  │  (halaman, baca data)             │        (REST: validasi Zod, auth)     │
  │                                   ▼                 ▼                     │
- │                 ┌──────────────────────────────────────────┐              │
- │                 │ server/modules/*   SERVICE (logika bisnis)│              │
- │                 │   calculations.ts  (fungsi murni + test)  │              │
- │                 │   repository.ts    (Prisma, selalu userId)│              │
- │                 └──────────────────────────────────────────┘              │
- │  app/api/cron/*  (recurring, snapshot net worth, notifikasi budget)       │
+ │                 ┌───────────────────────────────────────────┐             │
+ │                 │ server/modules/*   SERVICE (logika bisnis)│             │
+ │                 │   calculations.ts  (fungsi murni + test)  │             │
+ │                 │   repository.ts    (Prisma, selalu userId)│             │
+ │                 └───────────────────────────────────────────┘             │
+ │  app/api/cron/*  (recurring, notifikasi budget/utang/insight)             │
  └───────────────────────────────────────┬───────────────────────────────────┘
                                          ▼
                          PostgreSQL (Prisma ORM)   +  Object storage (lampiran struk)
@@ -332,7 +332,7 @@ Auth ─► Profil & token API
             │                          └─► Utang/piutang
             └─► Harga aset + kurs ─► Investasi ─┐
                                                 ▼
-                          Net worth snapshot ─► Analitik ─► Insight
+                          Riwayat net worth ─► Analitik ─► Insight
                                                         └─► Laporan (PDF/Excel)
 ```
 
@@ -354,7 +354,7 @@ Setiap tahap mengikuti alur agent di `.claude/agents`: **planner → coder → t
 | **6. Dashboard** ✅ | 10 kartu metrik, grafik, filter tanggal, transaksi terbaru | Angka dashboard cocok dengan perhitungan manual pada data seed |
 | **7. Budget, goal, utang, recurring** ✅ | Budget (mingguan/bulanan/custom) + notifikasi, savings goal, utang/piutang + jadwal cicilan, transaksi berulang + cron | Test rumus budget/goal/utang; job recurring idempoten |
 | **8. Investment tracker** ✅ | Aset, buy/sell/dividen/split, harga & kurs manual, avg cost, realized/unrealized P/L, alokasi | Test replay posisi termasuk kasus jual sebagian, split, koreksi transaksi lama |
-| **9. Analitik, insight, laporan** | Metrik kesehatan keuangan, perbandingan bulanan/tahunan, net worth history, insight rule-based, export PDF/Excel, endpoint Power Query | Setiap metrik menampilkan rumusnya; export terbuka benar di Excel |
+| **9. Analitik, insight, laporan** ✅ | Metrik kesehatan keuangan, perbandingan bulanan/tahunan, net worth history, insight rule-based, export PDF/Excel, endpoint Power Query | Setiap metrik menampilkan rumusnya; export terbuka benar di Excel |
 | **10. Testing & deployment** | E2E Playwright, audit keamanan (`/security-review`), backup DB terjadwal, deploy | App online, backup teruji dipulihkan, Shortcut jalan di jaringan seluler |
 
 Di luar cakupan v1 (Fase 6 spesifikasi): asisten AI, scan struk, API pasar/bank, multi-user penuh. Arsitektur di atas sudah menyiapkan titik masuknya (`InsightRule`, `PriceProvider`, `StorageProvider`, `user_id` di semua tabel).

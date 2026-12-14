@@ -46,7 +46,7 @@ Transfer antar akun sendiri dan penyesuaian (saldo awal, selisih rekonsiliasi) t
 | Arus kas bulanan | Arus kas bersih 12 bulan yang berakhir di bulan akhir periode; merah = defisit |
 | Pengeluaran per kategori | Subkategori digabung ke induk; 5 terbesar + "Lainnya" |
 | Alokasi aset | Saldo positif per jenis akun (`group: "account"`; Investasi = kas RDN) + nilai pasar portofolio per kelas aset (`group: "asset"`); porsi terhadap jumlah keduanya |
-| Riwayat net worth | Akhir tiap bulan (12 bulan), titik terakhir = `asOf`, sudah termasuk sisa utang/piutang dan nilai pasar portofolio pada tiap titik (kuantitas, harga, dan kurs per tanggal titik); bulan sebelum ada data tidak ditampilkan |
+| Riwayat net worth | Akhir tiap bulan (12 bulan; rentang 1/3/5/10 tahun ada di halaman Analitik, dihitung oleh kode yang sama: [08-analitik.md](08-analitik.md#5-riwayat-net-worth)), titik terakhir = `asOf`, sudah termasuk sisa utang/piutang dan nilai pasar portofolio pada tiap titik (kuantitas, harga, dan kurs per tanggal titik); bulan sebelum ada data tidak ditampilkan |
 
 ## Kartu Budget
 

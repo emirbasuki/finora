@@ -187,12 +187,75 @@ export function getPreviousPresetRange(preset: PeriodPreset, ref: DateOnly): Dat
   }
 }
 
+/**
+ * Periode pembanding yang adil: bila periode ini belum selesai (akhir > hari ini),
+ * periode sebelumnya dipotong ke jumlah hari yang sama (mis. 1–13 Des vs 1–13 Nov).
+ */
+export function comparablePrevious(range: DateRange, previous: DateRange, now: DateOnly): { range: DateRange; truncated: boolean } {
+  if (compareDates(range.end, now) <= 0 || compareDates(range.start, now) > 0) return { range: previous, truncated: false };
+  const elapsed = diffInDays(range.start, now);
+  const end = addDays(previous.start, elapsed);
+  if (compareDates(end, previous.end) >= 0) return { range: previous, truncated: false };
+  return { range: { start: previous.start, end }, truncated: true };
+}
+
 /** Validasi rentang khusus dari input pengguna. */
 export function customRange(start: string, end: string): DateRange {
   const s = dateOnly(start);
   const e = dateOnly(end);
   if (compareDates(s, e) > 0) throw new RangeError("Tanggal mulai harus sebelum atau sama dengan tanggal akhir");
   return { start: s, end: e };
+}
+
+// ---------------------------------------------------------------------------
+// Bulan kalender ("YYYY-MM"), dipakai analitik & laporan
+// ---------------------------------------------------------------------------
+
+declare const yearMonthBrand: unique symbol;
+/** String "YYYY-MM" yang sudah divalidasi. */
+export type YearMonth = string & { readonly [yearMonthBrand]: true };
+
+const YEAR_MONTH_RE = /^(\d{4})-(\d{2})$/;
+
+export function isYearMonth(value: string): value is YearMonth {
+  const m = YEAR_MONTH_RE.exec(value);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  return y >= MIN_YEAR && y <= MAX_YEAR && mo >= 1 && mo <= 12;
+}
+
+export function yearMonth(value: string): YearMonth {
+  if (!isYearMonth(value)) throw new TypeError(`Bulan tidak valid (format YYYY-MM): "${value}"`);
+  return value;
+}
+
+/** Bulan dari sebuah tanggal: "2026-03-17" -> "2026-03". */
+export function monthKey(d: DateOnly): YearMonth {
+  return d.slice(0, 7) as YearMonth;
+}
+
+/** Tanggal 1 pada bulan itu. */
+export function monthStart(ym: YearMonth): DateOnly {
+  return `${ym}-01` as DateOnly;
+}
+
+/** Rentang inklusif satu bulan penuh; akhir bulan memperhitungkan tahun kabisat. */
+export function monthRange(ym: YearMonth): DateRange {
+  const start = monthStart(ym);
+  return { start, end: endOfMonth(start) };
+}
+
+/** Geser bulan: addMonthsKey("2026-01", -1) = "2025-12". */
+export function addMonthsKey(ym: YearMonth, months: number): YearMonth {
+  return monthKey(addMonths(monthStart(ym), months));
+}
+
+/** Semua bulan dari `from` sampai `to` (inklusif), berurutan; kosong bila from > to. */
+export function monthsBetween(from: YearMonth, to: YearMonth): YearMonth[] {
+  const out: YearMonth[] = [];
+  for (let m = from; m <= to; m = addMonthsKey(m, 1)) out.push(m);
+  return out;
 }
 
 /** Format tampilan, mis. "13 Des 2026". */

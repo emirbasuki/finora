@@ -5,10 +5,11 @@ import { db } from "@/server/db";
 import { logger } from "@/server/lib/logger";
 import { evaluateBudgetAlerts } from "@/server/modules/budgets/budgets.service";
 import { evaluateDebtDue } from "@/server/modules/debts/debts.service";
+import { evaluateInsightNotifications } from "@/server/modules/insights/insights.service";
 import { runRecurringForUser, type RecurringRunResult } from "@/server/modules/recurring/recurring.service";
 
 /**
- * Job harian per pengguna. Urutan: transaksi berulang → peringatan budget → jatuh tempo utang.
+ * Job harian per pengguna. Urutan: transaksi berulang → peringatan budget → jatuh tempo utang → insight.
  * Semua langkah idempoten, jadi aman dipanggil cron dan lazy dari halaman.
  */
 export type UserJobsResult = { recurring: RecurringRunResult };
@@ -36,6 +37,12 @@ export async function runUserJobs(
     await evaluateDebtDue(userId, { today });
   } catch (err) {
     logger.error({ err, userId }, "evaluasi jatuh tempo utang gagal");
+  }
+  try {
+    // Insight bulanan (defisit, lonjakan kategori) dari bulan yang sudah selesai; gagal tidak boleh menggagalkan job.
+    await evaluateInsightNotifications(userId, { today });
+  } catch (err) {
+    logger.error({ err, userId }, "evaluasi insight gagal");
   }
   return { recurring };
 }
@@ -70,7 +77,7 @@ const THROTTLE_MS = 15 * 60 * 1000;
  */
 const LAZY_MAX_PER_RULE = 31;
 const lastChecked = new Map<string, number>();
-/** Hari terakhir job penuh (termasuk peringatan budget & jatuh tempo utang) dijalankan per pengguna. */
+/** Hari terakhir job penuh (termasuk peringatan budget, jatuh tempo utang, dan insight) dijalankan per pengguna. */
 const lastFullRun = new Map<string, DateOnly>();
 
 async function ensure(userId: string): Promise<void> {

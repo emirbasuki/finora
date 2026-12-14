@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 8 dari 10 (investment tracker: aset, beli/jual/dividen/split, harga & kurs manual, ROI, integrasi kekayaan bersih). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 9 dari 10 (analitik: metrik kesehatan keuangan dengan rumus, perbandingan periode, riwayat net worth, insight, laporan Excel/PDF, dan Power Query). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -65,3 +65,4 @@ docs/              arsitektur & desain database
 - [Dashboard: metrik, rumus, dan API](docs/05-dashboard.md)
 - [Perencanaan: budget, tujuan, utang/piutang, transaksi berulang, notifikasi, cron](docs/06-perencanaan.md)
 - [Investasi: pencatatan, replay posisi, harga & kurs, ROI, API](docs/07-investasi.md)
+- [Analitik, insight, dan laporan: rumus metrik, Excel/PDF, Power Query, API](docs/08-analitik.md)

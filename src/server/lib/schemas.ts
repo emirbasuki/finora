@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isDateOnly, type DateOnly } from "@/lib/dates";
+import { isDateOnly, isYearMonth, type DateOnly, type YearMonth } from "@/lib/dates";
 import { Decimal, MONEY_INPUT_PATTERN, parseApiMoney, type Money } from "@/lib/money";
 
 /**
@@ -26,6 +26,13 @@ export const zDateOnly = z
   .trim()
   .refine(isDateOnly, "Tanggal harus berformat YYYY-MM-DD")
   .transform((v) => v as DateOnly);
+
+/** Bulan "YYYY-MM". */
+export const zMonth = z
+  .string()
+  .trim()
+  .refine(isYearMonth, "Bulan harus berformat YYYY-MM")
+  .transform((v) => v as YearMonth);
 
 export const zUuid = z.uuid("ID tidak valid");
 
