@@ -6,17 +6,17 @@ import { db } from "@/server/db";
 export type RateLookup = (currency: string, date: DateOnly) => Money | null;
 
 /**
- * Kurs `currency → base` pada tanggal tertentu: kurs terakhir pada/sebelum tanggal itu.
+ * Kurs milik user: `currency → base` pada tanggal tertentu: kurs terakhir pada/sebelum tanggal itu.
  * Untuk tanggal sebelum kurs pertama tercatat, dipakai kurs paling awal (lebih baik daripada 0).
  * null = mata uang itu belum punya kurs sama sekali.
  */
-export async function loadRates(currencies: Iterable<string>, base: string): Promise<RateLookup> {
+export async function loadRates(userId: string, currencies: Iterable<string>, base: string): Promise<RateLookup> {
   const foreign = [...new Set(currencies)].filter((c) => c !== base);
   const rows =
     foreign.length === 0
       ? []
       : await db.fxRate.findMany({
-          where: { baseCurrency: { in: foreign }, quoteCurrency: base },
+          where: { userId, baseCurrency: { in: foreign }, quoteCurrency: base },
           orderBy: { asOfDate: "asc" },
           select: { baseCurrency: true, asOfDate: true, rate: true },
         });

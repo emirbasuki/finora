@@ -34,7 +34,7 @@ export async function writeLedgerTransaction(
   tx: Tx,
   input: {
     userId: string;
-    type: "DEBT" | "INCOME" | "EXPENSE";
+    type: "DEBT" | "INCOME" | "EXPENSE" | "INVESTMENT";
     date: DateOnly;
     description: string;
     source: TxSource;

@@ -8,9 +8,10 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { MoneyText } from "@/components/shared/money-text";
 import { ProgressBar } from "@/components/shared/progress-bar";
 import { PageHeader } from "@/components/shared/page-header";
+import { ShareBars } from "@/components/shared/share-bars";
 import { bucketLabel } from "@/lib/chart-labels";
 import { formatDate, PERIOD_LABELS } from "@/lib/dates";
-import { ACCOUNT_TYPE_LABELS, BUDGET_STATUS_LABELS, TRANSACTION_TYPE_LABELS } from "@/lib/finance-labels";
+import { ACCOUNT_TYPE_LABELS, ASSET_CLASS_LABELS, BUDGET_STATUS_LABELS, TRANSACTION_TYPE_LABELS } from "@/lib/finance-labels";
 import { formatMoney, formatPercent, money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { requireUser } from "@/server/auth/session";
@@ -93,7 +94,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       ) : null}
       {data.missingRates.length > 0 ? (
         <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-          Belum ada kurs untuk {data.missingRates.join(", ")}. Saldo dan transaksi dalam mata uang tersebut belum ikut dihitung.
+          Belum ada kurs untuk {data.missingRates.join(", ")}. Saldo, transaksi, dan aset investasi dalam mata uang tersebut belum
+          ikut dihitung.{" "}
+          <Link href="/investments/rates" className="font-medium underline">
+            Atur kurs
+          </Link>
         </p>
       ) : null}
 
@@ -168,7 +173,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Card>
           <CardHeader>
             <CardTitle>Alokasi aset</CardTitle>
-            <CardDescription>Aset per jenis akun, per {formatDate(data.asOf)}.</CardDescription>
+            <CardDescription>Aset per jenis akun dan per kelas aset investasi (nilai pasar), per {formatDate(data.asOf)}.</CardDescription>
           </CardHeader>
           <CardContent>
             {data.allocation.length === 0 ? (
@@ -178,8 +183,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 currency={currency}
                 label="Alokasi aset"
                 items={data.allocation.map((a) => ({
-                  key: a.type,
-                  name: ACCOUNT_TYPE_LABELS[a.type] ?? a.type,
+                  key: `${a.group}:${a.type}`,
+                  name:
+                    a.group === "asset"
+                      ? `${ASSET_CLASS_LABELS[a.type] ?? a.type} (portofolio)`
+                      : (ACCOUNT_TYPE_LABELS[a.type] ?? a.type),
                   amount: a.amount,
                   share: a.share,
                 }))}
@@ -192,7 +200,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <CardHeader>
             <CardTitle>Riwayat net worth</CardTitle>
             <CardDescription>
-              Posisi akhir bulan, dihitung ulang dari ledger, termasuk sisa utang dan piutang. Nilai investasi menyusul di Tahap 8.
+              Posisi akhir bulan, dihitung ulang dari ledger dan riwayat transaksi investasi, termasuk sisa utang, piutang, dan nilai pasar portofolio.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -277,11 +285,23 @@ function WealthSection({ data }: { data: DashboardData }) {
           title="Total aset"
           value={<MoneyText value={w.totalAssets} currency={currency} />}
           hint={
-            money(w.debtReceivable).isZero() ? (
+            money(w.debtReceivable).isZero() && money(w.portfolioValue).isZero() ? (
               "Σ saldo akun yang positif"
             ) : (
               <>
-                Saldo positif + piutang <MoneyText value={w.debtReceivable} currency={currency} />
+                Saldo positif
+                {money(w.portfolioValue).isZero() ? null : (
+                  <>
+                    {" "}
+                    + portofolio <MoneyText value={w.portfolioValue} currency={currency} />
+                  </>
+                )}
+                {money(w.debtReceivable).isZero() ? null : (
+                  <>
+                    {" "}
+                    + piutang <MoneyText value={w.debtReceivable} currency={currency} />
+                  </>
+                )}
               </>
             )
           }
@@ -303,7 +323,7 @@ function WealthSection({ data }: { data: DashboardData }) {
         <StatCard
           title="Nilai investasi"
           value={<MoneyText value={w.investmentValue} currency={currency} />}
-          hint="Kas di akun investasi; portofolio di Tahap 8"
+          hint="Kas di akun investasi + nilai pasar portofolio"
         />
       </div>
     </section>
@@ -388,47 +408,6 @@ function FlowSection({ data }: { data: DashboardData }) {
         />
       </div>
     </section>
-  );
-}
-
-/** Batang horizontal berperingkat: nama + nominal + persentase selalu terlihat (bukan hanya warna). */
-function ShareBars({
-  label,
-  items,
-  currency,
-}: {
-  label: string;
-  currency: string;
-  items: { key: string; name: string; amount: string; share: number; href?: string }[];
-}) {
-  return (
-    <ul aria-label={label} className="space-y-3">
-      {items.map((i) => {
-        const name = i.href ? (
-          <Link href={i.href} className="truncate hover:underline">
-            {i.name}
-          </Link>
-        ) : (
-          <span className="truncate">{i.name}</span>
-        );
-        return (
-          <li key={i.key} className="space-y-1">
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              {name}
-              <span className="shrink-0 tabular-nums">
-                <MoneyText value={i.amount} currency={currency} />
-                <span className="ml-2 inline-block w-12 text-right text-xs text-muted-foreground">
-                  {pct(i.share)}
-                </span>
-              </span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div className="h-full rounded-full bg-chart-1" style={{ width: `${Math.max(i.share * 100, 1)}%` }} />
-            </div>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 

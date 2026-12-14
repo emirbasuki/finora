@@ -86,15 +86,17 @@ export type CallOpts = Actor & {
   method?: string;
   body?: unknown;
   id?: string;
+  /** Segmen dinamis tambahan (mis. txId, priceId); `id` tetap lewat opsi `id`. */
+  params?: Record<string, string>;
   origin?: string | null;
   headers?: Record<string, string>;
 };
 
 /** Memanggil route handler dan mem-parse JSON-nya (bila ada). */
 export async function call(handler: unknown, path: string, opts: CallOpts = {}) {
-  const { id, ...rest } = opts;
+  const { id, params, ...rest } = opts;
   const request = req(path, rest);
-  const segment = { params: Promise.resolve(id ? { id } : {}) } as { params: Promise<never> };
+  const segment = { params: Promise.resolve({ ...(id ? { id } : {}), ...params }) } as { params: Promise<never> };
   const res = await (handler as Handler)(request, segment);
   const text = await res.text();
   let json: Json = {};

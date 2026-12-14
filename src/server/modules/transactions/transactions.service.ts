@@ -516,6 +516,10 @@ export async function restoreTransaction(userId: string, id: string): Promise<Tr
     if (MANAGED_TYPES.has(row.type) || row.idempotencyKey?.startsWith("debtpay:")) {
       throw Errors.conflict("Transaksi ini dikelola modul investasi/utang. Pulihkan dari modul tersebut.");
     }
+    // Dividen investasi (INCOME) yang dihapus modul investasi: baris investasinya sudah hilang, memulihkannya membuat pemasukan yatim.
+    if (row.idempotencyKey?.startsWith("invest:")) {
+      throw Errors.conflict("Transaksi ini milik modul investasi dan sudah dihapus dari sana. Catat ulang dari halaman Investasi.");
+    }
     // Transfer kontribusi tujuan: baris kontribusinya sudah dihapus, memulihkan transfer membuat uang pindah tanpa catatan tujuan.
     if (row.idempotencyKey?.startsWith("goal:")) {
       throw Errors.conflict("Transfer ini milik kontribusi tujuan tabungan yang sudah dihapus. Catat ulang kontribusinya dari halaman Tujuan Tabungan.");

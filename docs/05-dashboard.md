@@ -18,10 +18,10 @@ Semua angka dihitung langsung dari ledger (tabel `transaction_entries` + `transa
 | Kartu | Rumus |
 |---|---|
 | Net worth | Total aset − total liabilitas |
-| Total aset | Σ saldo akun yang positif + Σ sisa piutang |
+| Total aset | Σ saldo akun yang positif + nilai pasar portofolio + Σ sisa piutang |
 | Total liabilitas | Σ (−saldo) akun yang negatif (kartu kredit, paylater, rekening/e-wallet minus) + Σ sisa utang |
 | Total tabungan | Σ saldo akun bertipe Tabungan |
-| Nilai investasi | Σ saldo akun bertipe Investasi (kas di RDN). Nilai portofolio menyusul di Tahap 8 |
+| Nilai investasi | Σ saldo akun bertipe Investasi (kas di RDN) + nilai pasar portofolio |
 
 **Arus kas** dalam periode (semua akun, termasuk yang diarsipkan):
 
@@ -34,6 +34,8 @@ Semua angka dihitung langsung dari ledger (tabel `transaction_entries` + `transa
 
 **Utang & piutang (Tahap 7).** Sisa utang/piutang = `pokok − Σ pokok pembayaran` pada tanggal posisi (0 sebelum `start_date`), dikonversi dengan kurs pada tanggal itu; utang berstatus dihapusbukukan (`WRITTEN_OFF`) dikeluarkan, termasuk dari seluruh titik riwayat. Tidak terhitung dobel: pencairan menambah saldo akun **dan** sisa utang, jadi net worth tidak berubah; utang tanpa pencairan menurunkan net worth sebesar pokok. Respons memuat `wealth.debtPayable` dan `wealth.debtReceivable` (sudah termasuk dalam total liabilitas/aset). Pembayaran pokok bukan pengeluaran (hanya bunga yang masuk arus kas). Piutang tidak masuk grafik alokasi aset. Rumus dan aturan pencatatan: [06-perencanaan.md](06-perencanaan.md#3-utang--piutang).
 
+**Portofolio investasi (Tahap 8).** Nilai pasar = Σ kuantitas × harga terakhir (disesuaikan split) × kurs pada tanggal posisi, hanya untuk aset di akun yang masuk kekayaan bersih (akun arsip tetap dihitung). Tidak dobel: BUY memindahkan kas RDN menjadi posisi senilai biaya beli, sehingga net worth hanya berubah oleh selisih harga pasar dan fee (fee jadi biaya beli, bukan pengeluaran). Respons memuat `wealth.portfolioValue` (sudah termasuk di `totalAssets` dan `investmentValue`). Arus kas tidak berubah: BUY/SELL tidak dihitung, dividen = pemasukan. Rumus lengkap: [07-investasi.md](07-investasi.md).
+
 Transfer antar akun sendiri dan penyesuaian (saldo awal, selisih rekonsiliasi) tidak pernah dihitung sebagai pemasukan/pengeluaran.
 
 ## Grafik
@@ -43,8 +45,8 @@ Transfer antar akun sendiri dan penyesuaian (saldo awal, selisih rekonsiliasi) t
 | Pemasukan vs pengeluaran | Per hari (periode ≤ 31 hari), per minggu (≤ 92 hari), atau per bulan |
 | Arus kas bulanan | Arus kas bersih 12 bulan yang berakhir di bulan akhir periode; merah = defisit |
 | Pengeluaran per kategori | Subkategori digabung ke induk; 5 terbesar + "Lainnya" |
-| Alokasi aset | Saldo positif per jenis akun |
-| Riwayat net worth | Akhir tiap bulan (12 bulan), titik terakhir = `asOf`, sudah termasuk sisa utang/piutang pada tiap titik; bulan sebelum ada data tidak ditampilkan |
+| Alokasi aset | Saldo positif per jenis akun (`group: "account"`; Investasi = kas RDN) + nilai pasar portofolio per kelas aset (`group: "asset"`); porsi terhadap jumlah keduanya |
+| Riwayat net worth | Akhir tiap bulan (12 bulan), titik terakhir = `asOf`, sudah termasuk sisa utang/piutang dan nilai pasar portofolio pada tiap titik (kuantitas, harga, dan kurs per tanggal titik); bulan sebelum ada data tidak ditampilkan |
 
 ## Kartu Budget
 
@@ -54,7 +56,7 @@ Setiap grafik punya "Lihat sebagai tabel" berisi angka persisnya. Warna grafik m
 
 ## Mata uang
 
-Mata uang dasar dari profil (default IDR). Akun mata uang lain dikonversi dengan `fx_rates`: transaksi memakai kurs pada tanggal transaksinya, saldo memakai kurs pada tanggal posisi (kurs terakhir pada/sebelum tanggal itu; sebelum kurs pertama dipakai kurs paling awal). Karena semua angka arus kas berasal dari baris yang sama, total kartu, grafik, dan kategori selalu konsisten. Mata uang tanpa kurs sama sekali tidak dihitung dan dashboard menampilkan peringatan.
+Mata uang dasar dari profil (default IDR). Akun mata uang lain dikonversi dengan `fx_rates`: transaksi memakai kurs pada tanggal transaksinya, saldo memakai kurs pada tanggal posisi (kurs terakhir pada/sebelum tanggal itu; sebelum kurs pertama dipakai kurs paling awal). Karena semua angka arus kas berasal dari baris yang sama, total kartu, grafik, dan kategori selalu konsisten. Mata uang tanpa kurs sama sekali (termasuk mata uang aset investasi) tidak dihitung dan dashboard menampilkan peringatan yang bertaut ke `/investments/rates`. Kurs dikelola per user.
 
 ## API
 

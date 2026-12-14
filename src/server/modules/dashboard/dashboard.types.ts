@@ -2,7 +2,7 @@
  * Tipe data dashboard. Dipisah dari dashboard.service.ts (yang `server-only`) agar komponen
  * klien bisa memakainya tanpa bergantung pada modul server.
  */
-import type { AccountType } from "@/generated/prisma/enums";
+import type { AccountType, AssetClass } from "@/generated/prisma/enums";
 import type { DateOnly, DateRange } from "@/lib/dates";
 import type { TransactionView } from "@/server/modules/transactions/transactions.service";
 import type { DashboardPeriod } from "./dashboard.schema";
@@ -11,7 +11,10 @@ export type Granularity = "day" | "week" | "month";
 
 export type FlowPoint = { bucket: DateOnly; income: string; expense: string; net: string };
 export type CategorySlice = { categoryId: string | null; name: string; amount: string; share: number };
-export type AllocationSlice = { type: AccountType; amount: string; share: number };
+/** group "account": per jenis akun (INVESTMENT = kas RDN); group "asset": nilai pasar portofolio per kelas aset. */
+export type AllocationSlice =
+  | { group: "account"; type: AccountType; amount: string; share: number }
+  | { group: "asset"; type: AssetClass; amount: string; share: number };
 export type NetWorthPoint = { date: DateOnly; assets: string; liabilities: string; netWorth: string };
 export type FlowSummary = { income: string; expense: string; net: string; savingRate: number | null };
 
@@ -30,7 +33,10 @@ export type DashboardData = {
     totalLiabilities: string;
     netWorth: string;
     totalSavings: string;
+    /** Kas di akun bertipe Investasi + nilai pasar portofolio. */
     investmentValue: string;
+    /** Nilai pasar portofolio (sudah termasuk di totalAssets dan investmentValue), mata uang dasar. */
+    portfolioValue: string;
     /** Sisa utang (PAYABLE) yang sudah termasuk di totalLiabilities, mata uang dasar. */
     debtPayable: string;
     /** Sisa piutang (RECEIVABLE) yang sudah termasuk di totalAssets, mata uang dasar. */

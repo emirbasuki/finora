@@ -31,6 +31,7 @@ Koneksi diatur di `.env` (salin dari `.env.example`). Prisma 7 membaca URL dari 
 | `20261213120000_auth_rate_limits` | Tabel `auth_rate_limits` |
 | `20261213160650_budget_category_fk_no_action` | `budget_categories.category_id` → `categories`: `Restrict` diganti `NoAction` |
 | `20261213161500_budget_category_fk_deferred` | FK yang sama dibuat `DEFERRABLE INITIALLY DEFERRED` (lihat §5) |
+| `20261214090000_fx_rates_per_user` | `fx_rates.user_id` (NOT NULL, FK `Cascade`); kurs global lama disalin ke tiap user lalu dihapus; unik `(user_id, base, quote, as_of_date)` |
 
 ---
 
@@ -161,9 +162,10 @@ Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 - **Pencairan utang/piutang:** transaksi `DEBT` dihubungkan lewat `debts.disbursement_transaction_id`. Kolom ini boleh kosong untuk utang lama yang dicatat tanpa arus kas.
 - **Bayar bunga saja** (`principal_amount = 0`): tidak ada transaksi `DEBT` (entry 0 ditolak). `debt_payments.transaction_id` langsung menunjuk transaksi `EXPENSE` berkategori `INTEREST_EXPENSE` (piutang: `INCOME` berkategori `INTEREST_INCOME`).
 - **Pembayaran utang/piutang** (Tahap 7): transaksi akar berkunci `debtpay:<paymentId>` (`DEBT` bila ada pokok, atau `EXPENSE`/`INCOME` bunga bila bunga saja); bunga di samping pokok adalah transaksi anak (`parent_id`). Transaksi itu, pencairan (`disbursement_transaction_id`), dan anaknya tidak bisa diubah/dihapus/dipulihkan lewat modul transaksi (409); kelola lewat modul utang. Aturan lengkap: [06-perencanaan.md](06-perencanaan.md).
-- **Prefix `idempotencyKey` yang dicadangkan sistem** (ditolak bila dikirim klien): `opening:` (saldo awal akun), `seed:` (data seed), `debtpay:` (pembayaran utang), `recurring:`, `goal:<contributionId>` (transfer kontribusi tujuan tabungan).
+- **Prefix `idempotencyKey` yang dicadangkan sistem** (ditolak bila dikirim klien): `opening:` (saldo awal akun), `seed:` (data seed), `debtpay:` (pembayaran utang), `recurring:`, `goal:<contributionId>` (transfer kontribusi tujuan tabungan), `invest:<investmentTxId>` (ledger transaksi investasi; tidak bisa diubah/dihapus/dipulihkan lewat modul transaksi).
 - **Unique `recurring_transactions` ↔ transaksi:** `(recurring_id, transaction_date)` mencakup transaksi yang sudah di-soft-delete, sehingga transaksi hasil generate yang dihapus pengguna tidak dibuat ulang oleh job. Biaya (anak) tidak diberi `recurring_id`.
-- **Investasi beda mata uang:** aset USD wajib dipegang di akun USD (dijaga composite FK). Konversi ke IDR hanya terjadi di pelaporan lewat `fx_rates`.
+- **Investasi beda mata uang:** aset USD wajib dipegang di akun USD (dijaga composite FK). Konversi ke IDR hanya terjadi di pelaporan lewat `fx_rates`, yang **milik tiap user** (kurs manual satu user tidak memengaruhi user lain).
+- **Investasi (Tahap 8):** BUY/SELL = transaksi `INVESTMENT` (tepat 1 entry di akun aset, tanpa kategori); `DIVIDEND` = transaksi `INCOME` kategori `DIVIDEND`, dan `investment_transactions.transaction_id` menunjuk transaksi INCOME itu. BUY tanpa arus kas dan SPLIT tidak punya transaksi ledger. Penghapusan user men-cascade aset, transaksi investasi, harga, dan kurs. Aturan: [07-investasi.md](07-investasi.md).
 - **Kategori sistem** (`categories.system_key`): `BANK_FEE`, `INTEREST_EXPENSE`, `OTHER_EXPENSE`, `DIVIDEND`, `INTEREST_INCOME`, `OTHER_INCOME`. Tidak ada kategori "Investasi" maupun "Hasil Investasi", karena pembelian aset bukan pengeluaran dan laba jual masuk realized P/L (bukan pemasukan).
 
 ---
@@ -174,7 +176,8 @@ Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 - User `dev@finora.local` + profil. Password login diambil dari `SEED_USER_PASSWORD` di `.env` (akun `credential` Better Auth); kosong = user tanpa password.
 - Profil + 30 kategori bawaan lewat `initializeUserData()` (`src/server/modules/users/initialize-user.ts`), fungsi yang sama dipakai saat registrasi.
 - 8 akun: BCA, Mandiri, Tabungan Darurat, GoPay, OVO, Dompet, RDN Saham, Kartu Kredit BCA. Dibuat lewat `createAccount`; saldo awal dicatat sebagai transaksi `ADJUSTMENT`.
-- Kurs USD/IDR manual.
+- Kurs USD/IDR manual (per user).
+- Investasi (`prisma/seed-investments.ts`, Tahap 8): transfer BCA → RDN Saham, BBCA (beli 2 lot, beli 3 lot, jual 1 lot, dividen), TLKM dengan split 1:5, reksa dana unit pecahan, dan harga akhir bulan; tanggal relatif terhadap hari ini, idempoten.
 
 - Riwayat ±6 bulan (`prisma/seed-history.ts`): gaji, sewa, tagihan, belanja harian, top up e-wallet dengan biaya, bayar kartu kredit, refund. Dibuat lewat `createTransaction` (aturan ledger sama dengan aplikasi). Deterministik dan idempoten lewat `idempotencyKey` `seed:v2:<tanggal>:<slot>`; mengubah pola → naikkan versi, versi lama dihapus otomatis.
 - Perencanaan (`prisma/seed-planning.ts`, Tahap 7): budget bulanan "Kebutuhan bulanan" (Makan di Luar, Kopi & Jajan, Belanja Dapur dengan limit) dan mingguan "Jajan"; tujuan "Liburan" (satu setoran dengan transfer BCA → Tabungan Darurat, satu hanya pencatatan); utang "KTA Bank ABC" (pencairan ke BCA, FLAT 12× bunga 12%, 2 cicilan pertama dibayar); piutang "Teman (Budi)" tanpa jadwal; transaksi berulang "Iuran BPJS" dan "Asuransi jiwa" (mulai di kejadian berikut, tanpa backfill). Dibuat lewat service; idempoten (dicari menurut nama/deskripsi, sub-data hanya dibuat bila entitasnya masih kosong).

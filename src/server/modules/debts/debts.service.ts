@@ -746,6 +746,7 @@ export async function getDebtBalances(
   if (debts.length === 0) return { balances, missing: [] };
 
   const rate = await loadRates(
+    userId,
     debts.map((d) => d.currency),
     base,
   );

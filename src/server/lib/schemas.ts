@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isDateOnly, type DateOnly } from "@/lib/dates";
-import { MONEY_INPUT_PATTERN, parseApiMoney, type Money } from "@/lib/money";
+import { Decimal, MONEY_INPUT_PATTERN, parseApiMoney, type Money } from "@/lib/money";
 
 /**
  * Potongan skema Zod yang dipakai berulang oleh modul API.
@@ -51,3 +51,29 @@ export const zCurrency = z
   .toUpperCase()
   .regex(/^[A-Z]{3}$/, "Kode mata uang harus 3 huruf (mis. IDR)");
 
+
+// ---------------------------------------------------------------------------
+// Angka non-uang (investasi): selalu string, tanpa eksponen, batas digit sesuai kolom database.
+// ---------------------------------------------------------------------------
+
+/** String desimal tanpa tanda/eksponen dengan batas digit bulat dan desimal; Decimal baru dibuat setelah lolos pola. */
+function zDecimalString(intDigits: number, decimals: number, what: string) {
+  const pattern = new RegExp(`^\\d{1,${intDigits}}(\\.\\d{1,${decimals}})?$`);
+  return z
+    .string()
+    .trim()
+    .refine((v) => pattern.test(v), `${what} harus angka desimal tanpa pemisah ribuan (maks. ${intDigits} digit bulat, ${decimals} desimal)`)
+    .transform((v): Money => new Decimal(v));
+}
+
+/** Kuantitas aset > 0 (NUMERIC(28,10): ≤ 18 digit bulat, ≤ 10 desimal). */
+export const zQuantity = zDecimalString(18, 10, "Kuantitas").refine((m) => m.gt(0), "Kuantitas harus lebih dari 0");
+
+/** Harga satuan ≥ 0 (NUMERIC(24,8): ≤ 16 digit bulat, ≤ 8 desimal). */
+export const zPrice = zDecimalString(16, 8, "Harga");
+
+/** Kurs > 0 (NUMERIC(24,10): ≤ 14 digit bulat, ≤ 10 desimal). */
+export const zFxRate = zDecimalString(14, 10, "Kurs").refine((m) => m.gt(0), "Kurs harus lebih dari 0");
+
+/** Rasio split > 0 (NUMERIC(18,8): ≤ 10 digit bulat, ≤ 8 desimal). 5 = 1:5, 0.2 = reverse split 5:1. */
+export const zSplitRatio = zDecimalString(10, 8, "Rasio split").refine((m) => m.gt(0), "Rasio split harus lebih dari 0");

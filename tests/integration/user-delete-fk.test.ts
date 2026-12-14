@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { toDbDate } from "@/lib/dates";
 import { money } from "@/lib/money";
+import { createInvestmentSchema, investmentTxSchema, priceSchema } from "@/server/modules/investments/investments.schema";
+import { addInvestmentTransaction, createInvestment, upsertAssetPrice } from "@/server/modules/investments/investments.service";
 import { writeLedgerTransaction } from "@/server/modules/ledger/write";
 import { catchError } from "../support/factories";
 import { catId, d, db, makeUser, mkAccount } from "../support/finance";
@@ -105,5 +107,36 @@ describe("hapus user (cascade) dengan data perencanaan", () => {
     await db.budget.delete({ where: { id: budget.id } });
     await db.category.delete({ where: { id: cat } });
     expect(await db.category.count({ where: { id: cat } })).toBe(0);
+  });
+
+  it("berhasil walau punya aset investasi (BUY, SELL, dividen, split, harga) dan kurs", async () => {
+    const userId = await makeUser("fk-inv");
+    users.push(userId);
+    const rdn = (await mkAccount(userId, "RDN", { type: "INVESTMENT", opening: "10000000", openingDate: "2020-01-01" })).id;
+    const asset = await createInvestment(
+      userId,
+      createInvestmentSchema.parse({ accountId: rdn, assetClass: "ID_STOCK", symbol: "bbca", name: "BBCA" }),
+    );
+    for (const raw of [
+      { type: "BUY", date: "2026-01-05", quantity: "200", price: "9000" },
+      { type: "SELL", date: "2026-01-10", quantity: "100", price: "10000" },
+      { type: "DIVIDEND", date: "2026-02-01", grossAmount: "50000" },
+      { type: "SPLIT", date: "2026-02-10", ratio: "2" },
+    ]) {
+      await addInvestmentTransaction(userId, asset.id, investmentTxSchema.parse(raw));
+    }
+    await upsertAssetPrice(userId, asset.id, priceSchema.parse({ date: "2026-02-11", price: "5000" }));
+    await db.fxRate.create({
+      data: { userId, baseCurrency: "USD", quoteCurrency: "IDR", rate: "16000", asOfDate: toDbDate(d("2026-01-01")) },
+    });
+    expect(await db.investmentTransaction.count({ where: { userId } })).toBe(4);
+
+    await db.user.delete({ where: { id: userId } });
+    expect(await db.user.count({ where: { id: userId } })).toBe(0);
+    expect(await db.investment.count({ where: { userId } })).toBe(0);
+    expect(await db.investmentTransaction.count({ where: { userId } })).toBe(0);
+    expect(await db.assetPrice.count({ where: { investmentId: asset.id } })).toBe(0);
+    expect(await db.fxRate.count({ where: { userId } })).toBe(0);
+    expect(await db.transaction.count({ where: { userId } })).toBe(0);
   });
 });
