@@ -8,6 +8,16 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swa
 export const metadata: Metadata = {
   title: { default: "Finora", template: "%s · Finora" },
   description: "Kelola keuangan pribadi: transaksi, budget, tabungan, investasi.",
+  applicationName: "Finora",
+  icons: {
+    icon: [
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+    ],
+    apple: { url: "/icons/apple-touch-icon.png", sizes: "180x180" },
+  },
+  // iPhone: "Add to Home Screen" membuka Finora layar penuh (tanpa bilah Safari) dengan judul "Finora".
+  appleWebApp: { capable: true, title: "Finora", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
