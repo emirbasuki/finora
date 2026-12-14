@@ -50,3 +50,77 @@ export const BALANCE_CHECK_STATUS: Record<string, { label: string; tone: "ok" | 
   UNRESOLVED: { label: "Ada selisih", tone: "warn" },
   STALE: { label: "Perlu dicek ulang", tone: "warn" },
 };
+
+export const RECURRING_FREQUENCY_LABELS: Record<string, { one: string; unit: string }> = {
+  DAILY: { one: "Setiap hari", unit: "hari" },
+  WEEKLY: { one: "Setiap minggu", unit: "minggu" },
+  MONTHLY: { one: "Setiap bulan", unit: "bulan" },
+  YEARLY: { one: "Setiap tahun", unit: "tahun" },
+};
+
+/** "Setiap bulan" / "Setiap 2 minggu". */
+export function describeRecurrence(frequency: string, interval: number): string {
+  const label = RECURRING_FREQUENCY_LABELS[frequency];
+  if (!label) return frequency;
+  return interval === 1 ? label.one : `Setiap ${interval} ${label.unit}`;
+}
+
+export const RECURRING_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "Aktif",
+  PAUSED: "Dijeda",
+  FINISHED: "Selesai",
+};
+
+export const BUDGET_PERIOD_LABELS: Record<string, string> = {
+  WEEKLY: "Mingguan",
+  MONTHLY: "Bulanan",
+  CUSTOM: "Periode khusus",
+};
+
+export const BUDGET_STATUS_LABELS: Record<string, string> = {
+  OK: "Aman",
+  WARNING: "Hampir habis",
+  EXCEEDED: "Terlampaui",
+};
+
+export const BUDGET_PHASE_LABELS: Record<string, string> = {
+  UPCOMING: "Belum mulai",
+  ACTIVE: "Berjalan",
+  ENDED: "Berakhir",
+};
+
+export const GOAL_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "Berjalan",
+  ACHIEVED: "Tercapai",
+  CANCELLED: "Dibatalkan",
+};
+
+export const DEBT_KIND_LABELS: Record<string, string> = {
+  PAYABLE: "Utang",
+  RECEIVABLE: "Piutang",
+};
+
+export const DEBT_STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "Berjalan",
+  PAID: "Lunas",
+  WRITTEN_OFF: "Dihapusbukukan",
+};
+
+/** Status cicilan ditulis, bukan hanya diwarnai. DUE mencakup jatuh tempo hari ini dan pembayaran sebagian. */
+export const INSTALLMENT_STATUS_LABELS: Record<string, string> = {
+  PAID: "Lunas",
+  DUE: "Belum lunas",
+  OVERDUE: "Terlambat",
+};
+
+export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
+  BUDGET_WARNING: "Budget hampir habis",
+  BUDGET_EXCEEDED: "Budget terlampaui",
+  GOAL_AT_RISK: "Tujuan berisiko",
+  GOAL_ACHIEVED: "Tujuan tercapai",
+  DEBT_DUE: "Utang jatuh tempo",
+  RECURRING_CREATED: "Transaksi berulang",
+  RECONCILIATION_STALE: "Rekonsiliasi",
+  INSIGHT: "Wawasan",
+  SYSTEM: "Sistem",
+};

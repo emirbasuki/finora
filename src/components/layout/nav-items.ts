@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   PiggyBank,
+  Repeat,
   Settings,
   Tags,
   Target,
@@ -25,7 +26,7 @@ export type NavItem = {
 export type NavGroup = { label: string; items: NavItem[] };
 
 /** Tahap terakhir yang sudah selesai. Naikkan setiap kali satu tahap rampung. */
-export const CURRENT_STAGE = 6;
+export const CURRENT_STAGE = 7;
 
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -37,6 +38,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { title: "Transaksi", href: "/transactions", icon: ArrowLeftRight, stage: 5 },
       { title: "Akun", href: "/accounts", icon: Wallet, stage: 5 },
+      { title: "Transaksi Berulang", href: "/recurring", icon: Repeat, stage: 7 },
       { title: "Rekonsiliasi", href: "/reconcile", icon: BadgeCheck, stage: 5 },
       { title: "Kategori", href: "/categories", icon: Tags, stage: 5 },
     ],

@@ -28,6 +28,9 @@ Koneksi diatur di `.env` (salin dari `.env.example`). Prisma 7 membaca URL dari 
 | `20261213075015_init` | Semua tabel, enum, index, CHECK dasar, index kategori `NULLS NOT DISTINCT` |
 | `20261213075330_fix_investment_tx_check` | CHECK investasi memakai `COALESCE(…, FALSE)` (NULL sebelumnya lolos) |
 | `20261213090000_ledger_integrity` | Composite FK, tautan pencairan utang, onDelete `Restrict`, trigger invariant ledger |
+| `20261213120000_auth_rate_limits` | Tabel `auth_rate_limits` |
+| `20261213160650_budget_category_fk_no_action` | `budget_categories.category_id` → `categories`: `Restrict` diganti `NoAction` |
+| `20261213161500_budget_category_fk_deferred` | FK yang sama dibuat `DEFERRABLE INITIALLY DEFERRED` (lihat §5) |
 
 ---
 
@@ -108,9 +111,12 @@ Aturan repository: **setiap query memfilter `user_id`**. Semua relasi berlabel "
 |---|---|---|
 | **Arsip** (`archived_at`) | `accounts`, `categories`, `budgets`, `debts`, `investments` | Data yang punya riwayat tidak dihapus |
 | **Soft delete** (`deleted_at`) | `transactions` | Riwayat tetap bisa diaudit dan dipulihkan |
-| `Restrict` | akun/kategori dipakai entry atau budget; investasi yang punya transaksi; utang yang punya pembayaran; transaksi ledger yang ditunjuk `debt_payments`, `investment_transactions`, `balance_checks`, `debts.disbursement_transaction_id` | Riwayat tidak boleh hilang diam-diam; urutan hapus dipaksa lewat service |
+| `Restrict` | akun/kategori dipakai entry; investasi yang punya transaksi; utang yang punya pembayaran; transaksi ledger yang ditunjuk `debt_payments`, `investment_transactions`, `balance_checks`, `debts.disbursement_transaction_id` | Riwayat tidak boleh hilang diam-diam; urutan hapus dipaksa lewat service |
+| `NoAction` + `DEFERRABLE INITIALLY DEFERRED` | kategori dipakai budget (`budget_categories.category_id`) | Menghapus kategori yang dipakai budget tetap ditolak, tetapi pengecekan ditunda sampai COMMIT. Dengan `Restrict` (dicek seketika di tiap statement cascade) menghapus user gagal bila Postgres menghapus `categories` lebih dulu daripada `budgets`. Sifat `DEFERRABLE` tidak bisa ditulis di Prisma, jadi ada di `migration.sql`; `schema.prisma` memakai `onDelete: NoAction` |
 | `Cascade` | dari `users` ke semua data miliknya; header → entry/lampiran; transaksi induk → anak (biaya transfer/bunga) | Satu kesatuan data |
 | `SetNull` | `transactions.recurring_id`, `savings_contributions.transaction_id`, `debts.account_id`, `savings_goals.linked_account_id`, `debt_payments.installment_id` | Tautan opsional; record tetap valid tanpanya |
+
+Hapus user (cascade dari `users`) diuji dengan data budget, tujuan tabungan, utang berpembayaran (pencairan + bunga), dan piutang (`tests/integration/user-delete-fk.test.ts`). FK `Restrict` pada `debts`/`debt_payments` ke `transactions`/`debts` tidak menghalangi cascade karena urutan eksekusi cascade Postgres menghapus `debt_payments` dan `debts` lebih dulu. Bila urutan itu ikut berubah di versi mendatang, perlakukan seperti `budget_categories` (jadikan `DEFERRABLE INITIALLY DEFERRED`).
 
 **Soft delete berantai (wajib di service, satu `$transaction`):** saat transaksi di-soft-delete, service juga harus:
 1. Soft delete transaksi anaknya (`parent_id`: biaya transfer, bunga).
@@ -153,7 +159,10 @@ Catatan NULL: di PostgreSQL, CHECK yang hasilnya NULL dianggap **lolos**. Karena
 Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 
 - **Pencairan utang/piutang:** transaksi `DEBT` dihubungkan lewat `debts.disbursement_transaction_id`. Kolom ini boleh kosong untuk utang lama yang dicatat tanpa arus kas.
-- **Bayar bunga saja** (`principal_amount = 0`): tidak ada transaksi `DEBT` (entry 0 ditolak). `debt_payments.transaction_id` langsung menunjuk transaksi `EXPENSE` berkategori `INTEREST_EXPENSE`.
+- **Bayar bunga saja** (`principal_amount = 0`): tidak ada transaksi `DEBT` (entry 0 ditolak). `debt_payments.transaction_id` langsung menunjuk transaksi `EXPENSE` berkategori `INTEREST_EXPENSE` (piutang: `INCOME` berkategori `INTEREST_INCOME`).
+- **Pembayaran utang/piutang** (Tahap 7): transaksi akar berkunci `debtpay:<paymentId>` (`DEBT` bila ada pokok, atau `EXPENSE`/`INCOME` bunga bila bunga saja); bunga di samping pokok adalah transaksi anak (`parent_id`). Transaksi itu, pencairan (`disbursement_transaction_id`), dan anaknya tidak bisa diubah/dihapus/dipulihkan lewat modul transaksi (409); kelola lewat modul utang. Aturan lengkap: [06-perencanaan.md](06-perencanaan.md).
+- **Prefix `idempotencyKey` yang dicadangkan sistem** (ditolak bila dikirim klien): `opening:` (saldo awal akun), `seed:` (data seed), `debtpay:` (pembayaran utang), `recurring:`, `goal:<contributionId>` (transfer kontribusi tujuan tabungan).
+- **Unique `recurring_transactions` ↔ transaksi:** `(recurring_id, transaction_date)` mencakup transaksi yang sudah di-soft-delete, sehingga transaksi hasil generate yang dihapus pengguna tidak dibuat ulang oleh job. Biaya (anak) tidak diberi `recurring_id`.
 - **Investasi beda mata uang:** aset USD wajib dipegang di akun USD (dijaga composite FK). Konversi ke IDR hanya terjadi di pelaporan lewat `fx_rates`.
 - **Kategori sistem** (`categories.system_key`): `BANK_FEE`, `INTEREST_EXPENSE`, `OTHER_EXPENSE`, `DIVIDEND`, `INTEREST_INCOME`, `OTHER_INCOME`. Tidak ada kategori "Investasi" maupun "Hasil Investasi", karena pembelian aset bukan pengeluaran dan laba jual masuk realized P/L (bukan pemasukan).
 
@@ -168,6 +177,7 @@ Tabel lengkapnya ada di `01-arsitektur.md` §5.2. Tambahan dari revisi Tahap 2:
 - Kurs USD/IDR manual.
 
 - Riwayat ±6 bulan (`prisma/seed-history.ts`): gaji, sewa, tagihan, belanja harian, top up e-wallet dengan biaya, bayar kartu kredit, refund. Dibuat lewat `createTransaction` (aturan ledger sama dengan aplikasi). Deterministik dan idempoten lewat `idempotencyKey` `seed:v2:<tanggal>:<slot>`; mengubah pola → naikkan versi, versi lama dihapus otomatis.
+- Perencanaan (`prisma/seed-planning.ts`, Tahap 7): budget bulanan "Kebutuhan bulanan" (Makan di Luar, Kopi & Jajan, Belanja Dapur dengan limit) dan mingguan "Jajan"; tujuan "Liburan" (satu setoran dengan transfer BCA → Tabungan Darurat, satu hanya pencatatan); utang "KTA Bank ABC" (pencairan ke BCA, FLAT 12× bunga 12%, 2 cicilan pertama dibayar); piutang "Teman (Budi)" tanpa jadwal; transaksi berulang "Iuran BPJS" dan "Asuransi jiwa" (mulai di kejadian berikut, tanpa backfill). Dibuat lewat service; idempoten (dicari menurut nama/deskripsi, sub-data hanya dibuat bila entitasnya masih kosong).
 - Seed dijalankan dengan `tsx --conditions=react-server` karena service memakai paket `server-only`.
 
 ---

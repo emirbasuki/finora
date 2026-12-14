@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 6 dari 10 (dashboard). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 7 dari 10 (budget, tujuan tabungan, utang/piutang, transaksi berulang + cron). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -20,11 +20,13 @@ cp .env.example .env       # isi BETTER_AUTH_SECRET & SEED_USER_PASSWORD
 pnpm install
 pnpm db:up                 # PostgreSQL di Docker (port 5433)
 pnpm db:deploy             # terapkan migrasi
-pnpm db:seed               # user dev + akun + riwayat transaksi 6 bulan
+pnpm db:seed               # user dev + akun + riwayat 6 bulan + contoh budget/tujuan/utang/berulang
 pnpm dev                   # http://localhost:3000
 ```
 
 Login dengan `dev@finora.local` dan password dari `SEED_USER_PASSWORD`, atau daftar akun baru di `/register`.
+
+Transaksi berulang dan notifikasi dijalankan oleh cron harian (`GET /api/cron/daily`, `vercel.json`) dan juga secara lazy saat halaman dibuka. Di production isi `CRON_SECRET` (≥ 32 karakter); lihat [docs/06-perencanaan.md](docs/06-perencanaan.md#pemicu-cron--lazy).
 
 Jika `pnpm` tidak dikenali (corepack belum di-enable), awali perintah dengan `corepack`, mis. `corepack pnpm dev`.
 
@@ -61,3 +63,4 @@ docs/              arsitektur & desain database
 - [Autentikasi & token API (iOS Shortcut / Excel)](docs/03-autentikasi.md)
 - [Quick capture dari iPhone (Shortcut + Back Tap)](docs/04-ios-shortcut.md)
 - [Dashboard: metrik, rumus, dan API](docs/05-dashboard.md)
+- [Perencanaan: budget, tujuan, utang/piutang, transaksi berulang, notifikasi, cron](docs/06-perencanaan.md)

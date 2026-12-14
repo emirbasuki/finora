@@ -8,6 +8,7 @@ export const API_SCOPES = {
   "accounts:read": "Membaca akun dan saldo",
   "reconciliation:write": "Mencatat cek saldo (rekonsiliasi)",
   "reports:read": "Membaca laporan (Excel Power Query)",
+  "planning:read": "Membaca budget, tujuan, utang, transaksi berulang",
 } as const;
 
 export type ApiScope = keyof typeof API_SCOPES;

@@ -557,7 +557,7 @@ model BudgetCategory {
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   budget   Budget   @relation(fields: [budgetId], references: [id], onDelete: Cascade)
-  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: NoAction)
 
   @@unique([budgetId, categoryId])
   @@index([categoryId])

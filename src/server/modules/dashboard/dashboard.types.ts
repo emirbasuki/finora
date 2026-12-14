@@ -31,6 +31,10 @@ export type DashboardData = {
     netWorth: string;
     totalSavings: string;
     investmentValue: string;
+    /** Sisa utang (PAYABLE) yang sudah termasuk di totalLiabilities, mata uang dasar. */
+    debtPayable: string;
+    /** Sisa piutang (RECEIVABLE) yang sudah termasuk di totalAssets, mata uang dasar. */
+    debtReceivable: string;
   };
   flow: FlowSummary & { previous: FlowSummary };
   granularity: Granularity;

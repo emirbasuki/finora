@@ -54,4 +54,13 @@ describe("env()", () => {
     expect(d.AUTH_TRUSTED_PROXIES).toEqual([]);
     expect(d.AUTH_IP_HEADERS).toEqual(["x-forwarded-for"]);
   });
+
+  it("CRON_SECRET opsional, tetapi minimal 32 karakter bila diisi", async () => {
+    expect((await load({}))().CRON_SECRET).toBeUndefined();
+    vi.resetModules();
+    expect((await load({ CRON_SECRET: "c".repeat(32) }))().CRON_SECRET).toBe("c".repeat(32));
+    vi.resetModules();
+    const env = await load({ CRON_SECRET: "pendek" });
+    expect(() => env()).toThrow(/CRON_SECRET minimal 32/);
+  });
 });

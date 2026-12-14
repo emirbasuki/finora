@@ -38,6 +38,8 @@ const envSchema = z
     AUTH_TRUSTED_PROXIES: csvList.default([]),
     /** Folder penyimpanan lampiran (struk). Relatif terhadap folder proyek. */
     STORAGE_DIR: z.string().trim().min(1).default("storage/uploads"),
+    /** Rahasia pemanggil cron harian (Authorization: Bearer ...). Kosong = endpoint cron nonaktif (503). */
+    CRON_SECRET: z.string().min(32, "CRON_SECRET minimal 32 karakter").optional(),
   })
   .superRefine((v, ctx) => {
     if (v.NODE_ENV === "production" && v.BETTER_AUTH_SECRET === PLACEHOLDER_SECRET) {

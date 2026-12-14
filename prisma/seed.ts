@@ -2,7 +2,8 @@
  * Seed data pengembangan. Aman dijalankan berulang (idempoten).
  *
  * Isi: user dev (+ password dari SEED_USER_PASSWORD), profil, kategori bawaan, 8 akun dengan
- * saldo awal, kurs USD/IDR, dan riwayat transaksi ±6 bulan (prisma/seed-history.ts).
+ * saldo awal, kurs USD/IDR, riwayat transaksi ±6 bulan (prisma/seed-history.ts), dan data perencanaan
+ * (budget, tujuan, utang/piutang, transaksi berulang; prisma/seed-planning.ts).
  * Akun & transaksi dibuat lewat service aplikasi agar ikut aturan ledger yang sama.
  * Dijalankan dengan kondisi "react-server" karena service memakai paket "server-only".
  */
@@ -17,6 +18,7 @@ import { money } from "../src/lib/money";
 import { db } from "../src/server/db";
 import { createAccount } from "../src/server/modules/accounts/accounts.service";
 import { seedHistory } from "./seed-history";
+import { seedPlanning } from "./seed-planning";
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -117,13 +119,22 @@ async function main() {
   await seedFxRates();
   const history = await seedHistory(user.id);
   console.log(`Riwayat contoh: ${history.created} transaksi baru, ${history.skipped} sudah ada.`);
+  const planning = await seedPlanning(user.id);
+  console.log(`Perencanaan contoh: baru ${JSON.stringify(planning.created)}, ${planning.skipped} sudah ada.`);
 
   const [categories, accounts, transactions] = await Promise.all([
     prisma.category.count({ where: { userId: user.id } }),
     prisma.account.count({ where: { userId: user.id } }),
     prisma.transaction.count({ where: { userId: user.id } }),
   ]);
+  const [budgets, goals, debts, recurring] = await Promise.all([
+    prisma.budget.count({ where: { userId: user.id } }),
+    prisma.savingsGoal.count({ where: { userId: user.id } }),
+    prisma.debt.count({ where: { userId: user.id } }),
+    prisma.recurringTransaction.count({ where: { userId: user.id } }),
+  ]);
   console.log(`Seed selesai untuk ${DEV_EMAIL}: ${categories} kategori, ${accounts} akun, ${transactions} transaksi.`);
+  console.log(`Perencanaan: ${budgets} budget, ${goals} tujuan, ${debts} utang/piutang, ${recurring} transaksi berulang.`);
 }
 
 main()

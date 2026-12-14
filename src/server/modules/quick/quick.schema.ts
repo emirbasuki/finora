@@ -58,7 +58,10 @@ export const quickTransactionSchema = z.object({
     .min(8)
     .max(100)
     .regex(/^[A-Za-z0-9._:-]+$/)
-    .refine((k) => !/^(opening|seed):/i.test(k), "Awalan idempotencyKey ini dipakai sistem (opening:/seed:)")
+    .refine(
+      (k) => !/^(opening|seed|debtpay|recurring|goal):/i.test(k),
+      "Awalan idempotencyKey ini dipakai sistem (opening:/seed:/debtpay:/recurring:/goal:)",
+    )
     .optional(),
 });
 export type QuickTransactionInput = z.infer<typeof quickTransactionSchema>;
