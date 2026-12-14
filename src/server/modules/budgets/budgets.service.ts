@@ -128,7 +128,7 @@ async function computeProgress(userId: string, rows: Row[], ref: DateOnly): Prom
       AND e.category_id = ANY(${allCategoryIds}::uuid[])
       AND e.transaction_date BETWEEN ${toDbDate(minStart)} AND ${toDbDate(maxEnd)}
     GROUP BY 1, 2, 3`;
-  const rate = await loadRates(spentRows.map((r) => r.currency), base);
+  const rate = await loadRates(userId, spentRows.map((r) => r.currency), base);
 
   return plans.map(({ row, def, period, rootOf }) => {
     const perRoot = new Map<string, Money>();

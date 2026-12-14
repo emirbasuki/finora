@@ -1,5 +1,5 @@
 import "server-only";
-import type { AccountType } from "@/generated/prisma/enums";
+import type { AccountType, AssetClass } from "@/generated/prisma/enums";
 import {
   addDays,
   addMonths,
@@ -17,6 +17,7 @@ import { money, safeRatio, toApiString, ZERO, type Money } from "@/lib/money";
 import { db } from "@/server/db";
 import { loadRates, type RateLookup } from "@/server/modules/fx/rates";
 import { getDebtBalances, type DebtBalance } from "@/server/modules/debts/debts.service";
+import { getPortfolioValues, type PortfolioValue } from "@/server/modules/investments/investments.service";
 import { getAccountBalances } from "@/server/modules/ledger/balances";
 import { listTransactionsQuery } from "@/server/modules/transactions/transactions.schema";
 import { listTransactions } from "@/server/modules/transactions/transactions.service";
@@ -225,7 +226,9 @@ type WealthAccount = { id: string; type: AccountType; currency: string };
  * Sisa utang (PAYABLE) menambah liabilitas dan sisa piutang (RECEIVABLE) menambah aset; keduanya sudah
  * dalam mata uang dasar pada tanggal `date`. Tidak dobel: uang pinjaman yang masuk ke akun menambah
  * saldo akun DAN sisa utang, jadi net worth tidak berubah saat pencairan.
- * Nilai pasar investasi menyusul di Tahap 8.
+ * Nilai pasar portofolio (`portfolio`, mata uang dasar) menambah total aset dan nilai investasi. Tidak dobel:
+ * pembelian memindahkan kas akun INVESTMENT menjadi posisi senilai biaya beli, jadi net worth hanya berubah
+ * oleh selisih harga pasar dan fee.
  */
 function computeWealth(
   accounts: WealthAccount[],
@@ -234,11 +237,12 @@ function computeWealth(
   rate: RateLookup,
   missing: Set<string>,
   debt: DebtBalance,
+  portfolio: PortfolioValue,
 ) {
-  let assets = debt.receivable;
+  let assets = debt.receivable.plus(portfolio.total);
   let liabilities = debt.payable;
   let savings = ZERO;
-  let investment = ZERO;
+  let investment = portfolio.total;
   const byType = new Map<AccountType, Money>();
   for (const a of accounts) {
     const balance = balances.get(a.id) ?? ZERO;
@@ -258,7 +262,7 @@ function computeWealth(
     if (a.type === "SAVINGS") savings = savings.plus(value);
     if (a.type === "INVESTMENT") investment = investment.plus(value);
   }
-  return { assets, liabilities, savings, investment, byType, debtPayable: debt.payable, debtReceivable: debt.receivable };
+  return { assets, liabilities, savings, investment, byType, portfolio, debtPayable: debt.payable, debtReceivable: debt.receivable };
 }
 
 async function netWorthHistory(
@@ -268,6 +272,7 @@ async function netWorthHistory(
   rate: RateLookup,
   missing: Set<string>,
   debts: Map<DateOnly, DebtBalance>,
+  portfolios: Map<DateOnly, PortfolioValue>,
 ): Promise<NetWorthPoint[]> {
   if (accounts.length === 0) return [];
   const points = netWorthPoints(asOf);
@@ -283,7 +288,7 @@ async function netWorthHistory(
   for (const r of rows) perPoint.get(r.d)?.set(r.account_id, money(r.balance));
 
   const history = points.map((date) => {
-    const w = computeWealth(accounts, perPoint.get(date)!, date, rate, missing, debts.get(date)!);
+    const w = computeWealth(accounts, perPoint.get(date)!, date, rate, missing, debts.get(date)!, portfolios.get(date)!);
     return {
       date,
       assets: toApiString(w.assets),
@@ -321,6 +326,7 @@ export async function getDashboard(
   // dan akun arsip yang bersaldo 0 tidak memengaruhi angka hari ini.
   const accounts = allAccounts.filter((a) => a.includeInNetWorth);
   const rate = await loadRates(
+    userId,
     allAccounts.map((a) => a.currency),
     baseCurrency,
   );
@@ -336,20 +342,30 @@ export async function getDashboard(
   const points = netWorthPoints(asOf);
   const debtData = await getDebtBalances(userId, points, baseCurrency);
   for (const c of debtData.missing) missing.add(c);
+  // Nilai pasar portofolio per titik (kuantitas, harga, dan kurs pada tanggal titik).
+  const portfolioData = await getPortfolioValues(userId, points, baseCurrency, rate);
+  for (const c of portfolioData.missing) missing.add(c);
 
   const [balances, rawFlows, history, recent] = await Promise.all([
     getAccountBalances(userId, { accountIds: accounts.map((a) => a.id), asOf }),
     flowRows(userId, flowRange),
-    netWorthHistory(userId, accounts, asOf, rate, missing, debtData.balances),
+    netWorthHistory(userId, accounts, asOf, rate, missing, debtData.balances, portfolioData.values),
     opts.includeRecent ? listTransactions(userId, listTransactionsQuery.parse({ pageSize: "8" })) : null,
   ]);
   const flows = convertRows(rawFlows, rate, missing);
 
-  const wealth = computeWealth(accounts, balances, asOf, rate, missing, debtData.balances.get(asOf)!);
-  const allocationTotal = [...wealth.byType.values()].reduce((s, v) => s.plus(v), ZERO);
-  const allocation: AllocationSlice[] = [...wealth.byType.entries()]
-    .map(([type, amount]) => ({ type, amount: toApiString(amount), share: amount.dividedBy(allocationTotal).toNumber() }))
-    .sort((a, b) => b.share - a.share);
+  const wealth = computeWealth(accounts, balances, asOf, rate, missing, debtData.balances.get(asOf)!, portfolioData.values.get(asOf)!);
+  // Slice jenis akun (INVESTMENT = kas RDN) + slice per kelas aset; porsi terhadap jumlah keduanya.
+  const parts: { group: "account" | "asset"; type: AccountType | AssetClass; amount: Money }[] = [
+    ...[...wealth.byType.entries()].map(([type, amount]) => ({ group: "account" as const, type, amount })),
+    ...[...wealth.portfolio.byClass.entries()]
+      .filter(([, amount]) => amount.greaterThan(0))
+      .map(([type, amount]) => ({ group: "asset" as const, type, amount })),
+  ];
+  const allocationTotal = parts.reduce((s, p) => s.plus(p.amount), ZERO);
+  const allocation = parts
+    .map((p) => ({ ...p, amount: toApiString(p.amount), share: p.amount.dividedBy(allocationTotal).toNumber() }))
+    .sort((a, b) => b.share - a.share) as AllocationSlice[];
 
   return {
     baseCurrency,
@@ -364,6 +380,7 @@ export async function getDashboard(
       netWorth: toApiString(wealth.assets.minus(wealth.liabilities)),
       totalSavings: toApiString(wealth.savings),
       investmentValue: toApiString(wealth.investment),
+      portfolioValue: toApiString(wealth.portfolio.total),
       debtPayable: toApiString(wealth.debtPayable),
       debtReceivable: toApiString(wealth.debtReceivable),
     },

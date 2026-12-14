@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseMoneyInput } from "@/lib/money";
+import { parseDecimalInput } from "@/lib/quantity";
 
 /**
  * Field nominal di form: pengguna mengetik format Indonesia ("1.250.000" atau "35000,5"),
@@ -39,4 +40,31 @@ export function moneyToInput(value: string | null | undefined): string {
   const digits = intPart.replace("-", "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const decimals = frac.replace(/0+$/, "");
   return `${sign}${digits}${decimals ? `,${decimals}` : ""}`;
+}
+
+/**
+ * Field angka non-uang di form (kuantitas, harga satuan, kurs, rasio): format Indonesia, hasilnya string API.
+ * `maxDecimals` membatasi angka di belakang koma; `allowZero` mengizinkan 0 (mis. harga).
+ */
+export function zDecimalField(opts: { maxDecimals: number; maxIntDigits?: number; allowZero?: boolean; label?: string }) {
+  const label = opts.label ?? "Angka";
+  return z.string().transform((value, ctx) => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      ctx.addIssue({ code: "custom", message: `${label} wajib diisi` });
+      return z.NEVER;
+    }
+    try {
+      const d = parseDecimalInput(trimmed, opts.maxDecimals, opts.maxIntDigits);
+      if (!opts.allowZero && d.isZero()) {
+        ctx.addIssue({ code: "custom", message: `${label} harus lebih dari 0` });
+        return z.NEVER;
+      }
+      return d.toFixed();
+    } catch (err) {
+      const msg = err instanceof RangeError ? err.message.replace(/: ".*"$/, "") : `${label} tidak valid. Contoh: 1.250,5 atau 0,0025`;
+      ctx.addIssue({ code: "custom", message: msg });
+      return z.NEVER;
+    }
+  });
 }

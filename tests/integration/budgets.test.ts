@@ -168,13 +168,13 @@ describe("perhitungan terpakai", () => {
   });
 
   it("kurs XTS dikonversi per tanggal transaksi; tanpa kurs masuk missingRates", async () => {
+    const w = await world();
     await db.fxRate.createMany({
       data: [
-        { baseCurrency: FX, quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-03-01T00:00:00Z") },
-        { baseCurrency: FX, quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-10T00:00:00Z") },
+        { userId: w.userId, baseCurrency: FX, quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-03-01T00:00:00Z") },
+        { userId: w.userId, baseCurrency: FX, quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-10T00:00:00Z") },
       ],
     });
-    const w = await world();
     const usd = (await mkAccount(w.userId, "Dompet XTS", { currency: FX, opening: "1000", openingDate: "2020-01-01" })).id;
     await mkTx(w.userId, { type: "EXPENSE", accountId: usd, categoryId: w.fun, amount: "5", date: "2026-03-05" }); // 5 x 10
     await mkTx(w.userId, { type: "EXPENSE", accountId: usd, categoryId: w.fun, amount: "7", date: "2026-03-12" }); // 7 x 20

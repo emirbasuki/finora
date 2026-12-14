@@ -113,6 +113,39 @@ export const INSTALLMENT_STATUS_LABELS: Record<string, string> = {
   OVERDUE: "Terlambat",
 };
 
+export const ASSET_CLASS_LABELS: Record<string, string> = {
+  ID_STOCK: "Saham Indonesia",
+  US_STOCK: "Saham AS",
+  ETF: "ETF",
+  MUTUAL_FUND: "Reksa dana",
+  BOND: "Obligasi",
+  SUKUK: "Sukuk",
+  GOLD: "Emas",
+  CRYPTO: "Kripto",
+  DEPOSIT: "Deposito",
+  OTHER: "Lainnya",
+};
+
+export const ASSET_UNIT_LABELS: Record<string, string> = {
+  SHARE: "lembar",
+  UNIT: "unit",
+  GRAM: "gram",
+  COIN: "koin",
+  NOMINAL: "nominal",
+};
+
+export const INVESTMENT_TX_TYPE_LABELS: Record<string, string> = {
+  BUY: "Beli",
+  SELL: "Jual",
+  DIVIDEND: "Dividen",
+  SPLIT: "Split",
+};
+
+/** Label jenis transaksi investasi huruf kecil untuk kalimat ("beli", "jual"). */
+export function investmentTxLabelLower(type: string): string {
+  return (INVESTMENT_TX_TYPE_LABELS[type] ?? type).toLowerCase();
+}
+
 export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   BUDGET_WARNING: "Budget hampir habis",
   BUDGET_EXCEEDED: "Budget terlampaui",

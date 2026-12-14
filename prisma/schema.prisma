@@ -184,6 +184,7 @@ model User {
   debtPayments           DebtPayment[]
   investments            Investment[]
   investmentTransactions InvestmentTransaction[]
+  fxRates                FxRate[]
   notifications          Notification[]
   netWorthSnapshots      NetWorthSnapshot[]
   auditLogs              AuditLog[]
@@ -775,9 +776,10 @@ model AssetPrice {
   @@map("asset_prices")
 }
 
-/// Kurs global (bukan milik user). 1 base_currency = rate quote_currency.
+/// Kurs manual milik user. 1 base_currency = rate quote_currency (quote = mata uang dasar user).
 model FxRate {
   id            String      @id @default(uuid()) @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
   baseCurrency  String      @map("base_currency") @db.Char(3)
   quoteCurrency String      @map("quote_currency") @db.Char(3)
   rate          Decimal     @db.Decimal(24, 10)
@@ -786,7 +788,9 @@ model FxRate {
   createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@unique([baseCurrency, quoteCurrency, asOfDate])
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, baseCurrency, quoteCurrency, asOfDate])
   @@map("fx_rates")
 }
 

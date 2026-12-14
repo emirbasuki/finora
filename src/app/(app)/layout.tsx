@@ -16,7 +16,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <SidebarProvider defaultOpen={sidebarState !== "false"}>
       <AppSidebar user={user} />
-      <SidebarInset>
+      {/* min-w-0: tanpa ini item flex ikut melebar mengikuti tabel lebar dan seluruh halaman tergeser. */}
+      <SidebarInset className="min-w-0">
         <AppHeader />
         <div className="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 md:p-6 md:pb-6">{children}</div>
       </SidebarInset>

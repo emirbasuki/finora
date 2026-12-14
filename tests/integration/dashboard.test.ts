@@ -25,6 +25,12 @@ import {
   granularityFor,
   netWorthPoints,
 } from "@/server/modules/dashboard/dashboard.service";
+import { createInvestmentSchema, investmentTxSchema, priceSchema } from "@/server/modules/investments/investments.schema";
+import {
+  addInvestmentTransaction,
+  createInvestment,
+  upsertAssetPrice,
+} from "@/server/modules/investments/investments.service";
 import { createDebtSchema, debtPaymentSchema } from "@/server/modules/debts/debts.schema";
 import { addDebtPayment, createDebt, setDebtStatus } from "@/server/modules/debts/debts.service";
 import { deleteTransaction } from "@/server/modules/transactions/transactions.service";
@@ -460,6 +466,7 @@ describe("skenario realistis (Maret 2026) vs perhitungan manual", () => {
       netWorth: m(0),
       totalSavings: m(0),
       investmentValue: m(0),
+      portfolioValue: m(0),
       debtPayable: m(0),
       debtReceivable: m(0),
     });
@@ -644,19 +651,19 @@ describe("expenseByCategory", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Kurs (fx_rates bersifat global: pakai kode XTS & XTX, dibersihkan di afterAll)
+// Kurs (fx_rates milik user: pakai kode XTS & XTX; ikut terhapus bersama user)
 // ---------------------------------------------------------------------------
 describe("konversi kurs", () => {
   it("memilih kurs terakhir pada/sebelum tanggal; sebelum kurs pertama dipakai kurs paling awal", async () => {
-    await db.fxRate.createMany({
-      data: [
-        { baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
-        { baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-02-15T00:00:00Z") },
-        { baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "30", asOfDate: new Date("2026-03-20T00:00:00Z") },
-      ],
-    });
     const userId = await makeUser("fx");
     users.push(userId);
+    await db.fxRate.createMany({
+      data: [
+        { userId, baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
+        { userId, baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-02-15T00:00:00Z") },
+        { userId, baseCurrency: FX_CCY, quoteCurrency: "IDR", rate: "30", asOfDate: new Date("2026-03-20T00:00:00Z") },
+      ],
+    });
     const idr = (await mkAccount(userId, "BCA", { opening: "1000", openingDate: "2025-12-31" })).id;
     const usd = (await mkAccount(userId, "Dompet XTS", { currency: FX_CCY, opening: "100", openingDate: "2025-12-31" })).id;
     const gaji = await catId(userId, "Gaji");
@@ -721,6 +728,7 @@ describe("user tanpa akun/transaksi", () => {
         netWorth: m(0),
         totalSavings: m(0),
         investmentValue: m(0),
+        portfolioValue: m(0),
         debtPayable: m(0),
         debtReceivable: m(0),
       });
@@ -953,13 +961,13 @@ describe("kekayaan dengan utang & piutang", () => {
   });
 
   it("utang bermata uang asing dikonversi dengan kurs pada tanggal titik; tanpa kurs masuk missingRates", async () => {
+    const { userId } = await userWithBank("dbt-fx");
     await db.fxRate.createMany({
       data: [
-        { baseCurrency: "XTD", quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
-        { baseCurrency: "XTD", quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-01T00:00:00Z") },
+        { userId, baseCurrency: "XTD", quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
+        { userId, baseCurrency: "XTD", quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-01T00:00:00Z") },
       ],
     });
-    const { userId } = await userWithBank("dbt-fx");
     await debtOf(userId, { principal: "100", currency: "XTD" });
     await debtOf(userId, { counterparty: "Tanpa kurs", principal: "70", currency: "XTX" });
     const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
@@ -969,5 +977,146 @@ describe("kekayaan dengan utang & piutang", () => {
     expect(r.wealth.debtPayable).toBe(m(2000));
     expect(r.missingRates).toContain("XTX");
     expect(r.missingRates).not.toContain("XTD");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Investasi: nilai pasar portofolio dalam kekayaan, alokasi, dan riwayat
+// ---------------------------------------------------------------------------
+describe("integrasi investasi", () => {
+  async function inv(label: string, opts: { rdnOpening?: string; rdnCurrency?: string } = {}) {
+    const userId = await makeUser(label);
+    users.push(userId);
+    const bank = (await mkAccount(userId, "BCA", { opening: "10000000", openingDate: "2026-01-01" })).id;
+    const rdn = (
+      await mkAccount(userId, "RDN", {
+        type: "INVESTMENT",
+        currency: opts.rdnCurrency,
+        opening: opts.rdnOpening,
+        openingDate: "2026-01-01",
+      })
+    ).id;
+    return { userId, bank, rdn };
+  }
+  const asset = (userId: string, accountId: string, raw: Record<string, unknown> = {}) =>
+    createInvestment(userId, createInvestmentSchema.parse({ accountId, assetClass: "ID_STOCK", symbol: "bbca", name: "BBCA", ...raw }));
+  const trade = (userId: string, id: string, raw: Record<string, unknown>) =>
+    addInvestmentTransaction(userId, id, investmentTxSchema.parse(raw));
+  const price = (userId: string, id: string, date: string, p: string) =>
+    upsertAssetPrice(userId, id, priceSchema.parse({ date, price: p }));
+
+  it("total aset = saldo + nilai pasar; investmentValue = kas + portofolio; net worth tetap saat BUY di harga beli", async () => {
+    const { userId, rdn } = await inv("inv-wealth", { rdnOpening: "20000000" });
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-02-10", quantity: "100", price: "9000" });
+    const r0 = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    // tanpa harga manual: harga transaksi terakhir (9000) -> net worth sama dengan sebelum BUY
+    expect(r0.wealth.portfolioValue).toBe(m(900_000));
+    expect(r0.wealth.netWorth).toBe(m(30_000_000));
+
+    await price(userId, a.id, "2026-03-15", "10000");
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    // kas: bank 10.000.000 + RDN 19.100.000; portofolio 100 x 10.000
+    expect(r.wealth.portfolioValue).toBe(m(1_000_000));
+    expect(r.wealth.totalAssets).toBe(m(30_100_000));
+    expect(r.wealth.netWorth).toBe(m(30_100_000));
+    expect(r.wealth.investmentValue).toBe(m(20_100_000));
+    expect(r.wealth.totalLiabilities).toBe(m(0));
+    // riwayat: Jan (belum ada BUY) dan Feb (harga transaksi) sama-sama 30.000.000
+    const by = Object.fromEntries(r.netWorthHistory.map((p) => [p.date, p.netWorth]));
+    expect(by["2026-01-31"]).toBe(m(30_000_000));
+    expect(by["2026-02-28"]).toBe(m(30_000_000));
+    expect(by["2026-03-31"]).toBe(m(30_100_000));
+  });
+
+  it("BUY dengan fee menurunkan net worth sebesar fee saja", async () => {
+    const { userId, rdn } = await inv("inv-fee", { rdnOpening: "20000000" });
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-02-10", quantity: "100", price: "9000", fee: "1500" });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    expect(r.wealth.netWorth).toBe(m(30_000_000 - 1_500));
+  });
+
+  it("alokasi: slice jenis akun (kas RDN) + slice per kelas aset; porsi menjumlah ke 1", async () => {
+    const { userId, rdn } = await inv("inv-alloc", { rdnOpening: "20000000" });
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-02-10", quantity: "100", price: "9000" });
+    const c = await asset(userId, rdn, { assetClass: "CRYPTO", symbol: "btc", name: "Bitcoin" });
+    await trade(userId, c.id, { type: "BUY", date: "2026-02-11", quantity: "0.5", price: "200000" });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    // RDN: 20.000.000 - 900.000 - 100.000 = 19.000.000
+    expect(r.allocation.map((x) => [x.group, x.type, x.amount])).toEqual([
+      ["account", "INVESTMENT", m(19_000_000)],
+      ["account", "BANK", m(10_000_000)],
+      ["asset", "ID_STOCK", m(900_000)],
+      ["asset", "CRYPTO", m(100_000)],
+    ]);
+    expect(sum(r.allocation.map((x) => x.share))).toBeCloseTo(1, 10);
+    expect(r.allocation[0]!.share).toBeCloseTo(19_000_000 / 30_000_000, 10);
+  });
+
+  it("riwayat per titik memakai kuantitas, split, dan harga pada tanggal titik", async () => {
+    const { userId, rdn } = await inv("inv-hist");
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-01-10", quantity: "100", price: "9000", withCashFlow: false });
+    await price(userId, a.id, "2026-01-20", "9500"); // sebelum split
+    await trade(userId, a.id, { type: "SPLIT", date: "2026-02-20", ratio: "5" });
+    await price(userId, a.id, "2026-03-10", "2000"); // sesudah split
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    const by = Object.fromEntries(r.netWorthHistory.map((p) => [p.date, p]));
+    const bank = 10_000_000;
+    expect(by["2026-01-31"]!.assets).toBe(m(bank + 100 * 9500));
+    // sesudah split: 500 lembar, harga 9500 disesuaikan menjadi 1900
+    expect(by["2026-02-28"]!.assets).toBe(m(bank + 500 * 1900));
+    expect(by["2026-03-31"]!.assets).toBe(m(bank + 500 * 2000));
+    expect(r.wealth.portfolioValue).toBe(m(1_000_000));
+  });
+
+  it("aset mata uang asing memakai kurs pada tanggal titik; tanpa kurs masuk missingRates", async () => {
+    const usd = await inv("inv-fx", { rdnCurrency: "XTD" });
+    await db.fxRate.createMany({
+      data: [
+        { userId: usd.userId, baseCurrency: "XTD", quoteCurrency: "IDR", rate: "10", asOfDate: new Date("2026-01-01T00:00:00Z") },
+        { userId: usd.userId, baseCurrency: "XTD", quoteCurrency: "IDR", rate: "20", asOfDate: new Date("2026-03-01T00:00:00Z") },
+      ],
+    });
+    const xtd = await asset(usd.userId, usd.rdn, { assetClass: "US_STOCK", symbol: "aapl", name: "Apple" });
+    await trade(usd.userId, xtd.id, { type: "BUY", date: "2026-01-10", quantity: "10", price: "100", withCashFlow: false });
+    // akun & aset dalam mata uang tanpa kurs
+    const xtx = await mkAccount(usd.userId, "RDN XTX", { type: "INVESTMENT", currency: "XTX" });
+    const noRate = await asset(usd.userId, xtx.id, { assetClass: "US_STOCK", symbol: "zzz", name: "Tanpa kurs" });
+    await trade(usd.userId, noRate.id, { type: "BUY", date: "2026-01-10", quantity: "1", price: "5", withCashFlow: false });
+
+    const r = await getDashboard(usd.userId, custom("2026-03-01", "2026-03-31"));
+    const by = Object.fromEntries(r.netWorthHistory.map((p) => [p.date, p.assets]));
+    expect(by["2026-02-28"]).toBe(m(10_000_000 + 1000 * 10)); // kurs 10 pada 28 Feb
+    expect(by["2026-03-31"]).toBe(m(10_000_000 + 1000 * 20)); // kurs 20 pada 31 Mar
+    expect(r.wealth.portfolioValue).toBe(m(1000 * 20));
+    expect(r.missingRates).toContain("XTX");
+    expect(r.missingRates).not.toContain("XTD");
+  });
+
+  it("akun investasi includeInNetWorth=false: kas dan portofolionya dikeluarkan", async () => {
+    const { userId, rdn } = await inv("inv-excl", { rdnOpening: "20000000" });
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-02-10", quantity: "100", price: "9000" });
+    await db.account.update({ where: { id: rdn }, data: { includeInNetWorth: false } });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    expect(r.wealth.portfolioValue).toBe(m(0));
+    expect(r.wealth.investmentValue).toBe(m(0));
+    expect(r.wealth.totalAssets).toBe(m(10_000_000));
+    expect(r.allocation.map((x) => x.type)).toEqual(["BANK"]);
+  });
+
+  it("arus kas: dividen = pemasukan; BUY dan SELL bukan pemasukan maupun pengeluaran", async () => {
+    const { userId, rdn } = await inv("inv-flow", { rdnOpening: "20000000" });
+    const a = await asset(userId, rdn);
+    await trade(userId, a.id, { type: "BUY", date: "2026-03-02", quantity: "100", price: "9000", fee: "1000" });
+    await trade(userId, a.id, { type: "SELL", date: "2026-03-05", quantity: "50", price: "10000", fee: "500", tax: "500" });
+    await trade(userId, a.id, { type: "DIVIDEND", date: "2026-03-10", grossAmount: "100000", tax: "10000" });
+    const r = await getDashboard(userId, custom("2026-03-01", "2026-03-31"));
+    expect(r.flow.income).toBe(m(90_000));
+    expect(r.flow.expense).toBe(m(0));
+    expect(r.flow.net).toBe(m(90_000));
   });
 });

@@ -235,10 +235,10 @@ erDiagram
 - `debt_payments`: debt_id, installment_id (opsional), payment_date, principal_amount, interest_amount, transaction_id.
 
 **Investasi**
-- `investments`: user_id, account_id (akun broker/exchange), asset_class (`ID_STOCK | US_STOCK | ETF | MUTUAL_FUND | BOND | SUKUK | GOLD | CRYPTO | DEPOSIT | OTHER`), symbol, name, currency, unit (`SHARE | UNIT | GRAM | COIN`), archived_at.
+- `investments`: user_id, account_id (akun broker/exchange), asset_class (`ID_STOCK | US_STOCK | ETF | MUTUAL_FUND | BOND | SUKUK | GOLD | CRYPTO | DEPOSIT | OTHER`), symbol, name, currency, unit (`SHARE | UNIT | GRAM | COIN | NOMINAL`), archived_at.
 - `investment_transactions`: investment_id, user_id, type (`BUY | SELL | DIVIDEND | INTEREST | FEE | SPLIT`), trade_date, quantity, price, fee, tax, gross_amount, transaction_id (entry kas terkait).
 - `asset_prices`: investment_id, price, currency, as_of_date, source (`MANUAL | API`). Unik `(investment_id, as_of_date)`.
-- `fx_rates`: base_currency, quote_currency, rate, as_of_date, source. Unik `(base, quote, as_of_date)`.
+- `fx_rates`: user_id, base_currency, quote_currency (= mata uang dasar user), rate, as_of_date, source. Unik `(user_id, base, quote, as_of_date)`. Kurs milik tiap user (Tahap 8).
 
 **Sistem**
 - `notifications`: user_id, type, title, body, data (jsonb), read_at.
@@ -284,17 +284,17 @@ Semua dihitung dari record DB, dalam mata uang dasar (IDR), mengabaikan transaks
 - `Net worth = Total aset − Total liabilitas`
 - `Debt-to-asset = Total liabilitas / Total aset`
 - `Total tabungan = Σ saldo akun tipe SAVINGS`
-- `Nilai investasi = Σ (qty × harga terakhir × kurs) + saldo kas di akun INVESTMENT`
+- `Nilai investasi = Σ (qty × harga terakhir × kurs) + saldo kas di akun INVESTMENT` (nilai pasar portofolio juga ikut `Total aset`; BUY hanya memindahkan kas menjadi posisi, jadi tidak dobel)
 - `Dana darurat (bulan) = Σ saldo akun is_liquid / rata-rata Pengeluaran 3 bulan terakhir`
 
 **Investasi (metode harga rata-rata, sesuai praktik broker Indonesia)**
 Diproses kronologis per aset:
-- BUY: `cost += qty×price + fee`; `qty_held += qty`; `avg = cost / qty_held`
-- SELL: `cost_out = avg × qty`; `proceeds = qty×price − fee − tax`; `realized += proceeds − cost_out`; `cost −= cost_out`; `qty_held −= qty` (ditolak jika qty melebihi kepemilikan)
+- BUY: `cost += qty×price + fee + pajak`; `qty_held += qty`; `avg = cost / qty_held`
+- SELL: `cost_out = avg × qty` (`cost` bila habis dijual); `proceeds = qty×price − fee − tax`; `realized += proceeds − cost_out`; `cost −= cost_out`; `qty_held −= qty` (ditolak jika qty melebihi kepemilikan)
 - SPLIT rasio r: `qty_held ×= r`, cost tetap
 - `Unrealized = qty_held × harga terakhir − cost`
 - `Total return = realized + unrealized + dividen bersih` (fee sudah masuk ke cost/proceeds)
-- `ROI sederhana = Total return / modal disetor bersih`. XIRR/TWR menyusul di fase analitik lanjutan.
+- `ROI sederhana = Total return / Σ biaya beli` (penyebut = jumlah seluruh BUY termasuk fee dan pajak; kosong bila 0). XIRR/TWR menyusul di fase analitik lanjutan. Aturan lengkap: [07-investasi.md](07-investasi.md).
 - Saham Indonesia diinput per lot di UI (1 lot = 100 lembar), disimpan dalam lembar.
 
 **Budget**
@@ -353,7 +353,7 @@ Setiap tahap mengikuti alur agent di `.claude/agents`: **planner → coder → t
 | **5. Akun & transaksi** ✅ | CRUD akun, kategori (+subkategori), pemasukan/pengeluaran/transfer (+biaya), saldo awal, pencarian/filter/sortir, lampiran struk, **rekonsiliasi**, **quick capture + panduan iOS Shortcut & Back Tap** | Test saldo, transfer atomik, idempotensi, rekonsiliasi; Shortcut berhasil mencatat dari iPhone |
 | **6. Dashboard** ✅ | 10 kartu metrik, grafik, filter tanggal, transaksi terbaru | Angka dashboard cocok dengan perhitungan manual pada data seed |
 | **7. Budget, goal, utang, recurring** ✅ | Budget (mingguan/bulanan/custom) + notifikasi, savings goal, utang/piutang + jadwal cicilan, transaksi berulang + cron | Test rumus budget/goal/utang; job recurring idempoten |
-| **8. Investment tracker** | Aset, buy/sell/dividen/split, harga & kurs manual, avg cost, realized/unrealized P/L, alokasi | Test replay posisi termasuk kasus jual sebagian, split, koreksi transaksi lama |
+| **8. Investment tracker** ✅ | Aset, buy/sell/dividen/split, harga & kurs manual, avg cost, realized/unrealized P/L, alokasi | Test replay posisi termasuk kasus jual sebagian, split, koreksi transaksi lama |
 | **9. Analitik, insight, laporan** | Metrik kesehatan keuangan, perbandingan bulanan/tahunan, net worth history, insight rule-based, export PDF/Excel, endpoint Power Query | Setiap metrik menampilkan rumusnya; export terbuka benar di Excel |
 | **10. Testing & deployment** | E2E Playwright, audit keamanan (`/security-review`), backup DB terjadwal, deploy | App online, backup teruji dipulihkan, Shortcut jalan di jaringan seluler |
 

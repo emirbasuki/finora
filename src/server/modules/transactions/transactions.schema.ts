@@ -11,8 +11,8 @@ const idempotencyKey = z
   .max(100)
   .regex(/^[A-Za-z0-9._:-]+$/, "idempotencyKey hanya boleh huruf, angka, dan . _ : -")
   .refine(
-    (k) => !/^(opening|seed|debtpay|recurring|goal):/i.test(k),
-    "Awalan idempotencyKey ini dipakai sistem (opening:/seed:/debtpay:/recurring:/goal:)",
+    (k) => !/^(opening|seed|debtpay|recurring|goal|invest):/i.test(k),
+    "Awalan idempotencyKey ini dipakai sistem (opening:/seed:/debtpay:/recurring:/goal:/invest:)",
   )
   .optional();
 

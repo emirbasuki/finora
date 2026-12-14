@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 7 dari 10 (budget, tujuan tabungan, utang/piutang, transaksi berulang + cron). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 8 dari 10 (investment tracker: aset, beli/jual/dividen/split, harga & kurs manual, ROI, integrasi kekayaan bersih). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -20,7 +20,7 @@ cp .env.example .env       # isi BETTER_AUTH_SECRET & SEED_USER_PASSWORD
 pnpm install
 pnpm db:up                 # PostgreSQL di Docker (port 5433)
 pnpm db:deploy             # terapkan migrasi
-pnpm db:seed               # user dev + akun + riwayat 6 bulan + contoh budget/tujuan/utang/berulang
+pnpm db:seed               # user dev + akun + riwayat 6 bulan + contoh budget/tujuan/utang/berulang/investasi
 pnpm dev                   # http://localhost:3000
 ```
 
@@ -64,3 +64,4 @@ docs/              arsitektur & desain database
 - [Quick capture dari iPhone (Shortcut + Back Tap)](docs/04-ios-shortcut.md)
 - [Dashboard: metrik, rumus, dan API](docs/05-dashboard.md)
 - [Perencanaan: budget, tujuan, utang/piutang, transaksi berulang, notifikasi, cron](docs/06-perencanaan.md)
+- [Investasi: pencatatan, replay posisi, harga & kurs, ROI, API](docs/07-investasi.md)
