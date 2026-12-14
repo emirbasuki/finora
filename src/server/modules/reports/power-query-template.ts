@@ -32,50 +32,73 @@ export const POWER_QUERY_DATASETS_INFO: Record<PowerQueryDataset, { label: strin
   },
 };
 
-type ColumnType = "text" | "number" | "date";
+/**
+ * Tipe kolom M. Excel memakai tipe ini untuk format sel saat memuat tabel:
+ * - money   → Currency.Type (angka desimal tetap): pemisah ribuan + simbol mata uang pengaturan regional Windows.
+ * - percent → Percentage.Type: tampil sebagai persen (0,28 → 28%).
+ * - number  → angka biasa (mis. jumlah dalam mata uang asli akun, yang mata uangnya bisa berbeda-beda).
+ * - date / text.
+ */
+type ColumnType = "text" | "date" | "money" | "percent" | "number";
 
-const COLUMNS: Record<PowerQueryDataset, [string, ColumnType][]> = {
+/** [nama field API, tipe, judul kolom di Excel]. Urutan = urutan kolom di tabel (kolom ID teknis di akhir). */
+type Column = [field: string, type: ColumnType, label: string];
+
+const COLUMNS: Record<PowerQueryDataset, Column[]> = {
   monthly: [
-    ["month", "date"],
-    ["income", "number"],
-    ["expense", "number"],
-    ["net", "number"],
-    ["savingRate", "number"],
-    ["assets", "number"],
-    ["liabilities", "number"],
-    ["netWorth", "number"],
+    ["month", "date", "Bulan"],
+    ["income", "money", "Pemasukan"],
+    ["expense", "money", "Pengeluaran"],
+    ["net", "money", "Arus kas bersih"],
+    ["savingRate", "percent", "Saving rate"],
+    ["assets", "money", "Aset"],
+    ["liabilities", "money", "Liabilitas"],
+    ["netWorth", "money", "Net worth"],
   ],
   categories: [
-    ["month", "date"],
-    ["kind", "text"],
-    ["categoryId", "text"],
-    ["category", "text"],
-    ["amount", "number"],
+    ["month", "date", "Bulan"],
+    ["kind", "text", "Jenis"],
+    ["category", "text", "Kategori"],
+    ["amount", "money", "Jumlah"],
+    ["categoryId", "text", "ID kategori"],
   ],
   "net-worth": [
-    ["date", "date"],
-    ["assets", "number"],
-    ["liabilities", "number"],
-    ["netWorth", "number"],
-    ["portfolioValue", "number"],
-    ["debtPayable", "number"],
-    ["debtReceivable", "number"],
+    ["date", "date", "Tanggal"],
+    ["assets", "money", "Aset"],
+    ["liabilities", "money", "Liabilitas"],
+    ["netWorth", "money", "Net worth"],
+    ["portfolioValue", "money", "Portofolio"],
+    ["debtPayable", "money", "Utang"],
+    ["debtReceivable", "money", "Piutang"],
   ],
   transactions: [
-    ["entryId", "text"],
-    ["transactionId", "text"],
-    ["date", "date"],
-    ["type", "text"],
-    ["source", "text"],
-    ["description", "text"],
-    ["account", "text"],
-    ["accountType", "text"],
-    ["category", "text"],
-    ["parentCategory", "text"],
-    ["currency", "text"],
-    ["amount", "number"],
-    ["amountBase", "number"],
+    ["date", "date", "Tanggal"],
+    ["type", "text", "Tipe"],
+    ["description", "text", "Deskripsi"],
+    ["account", "text", "Akun"],
+    ["accountType", "text", "Jenis akun"],
+    ["category", "text", "Kategori"],
+    ["parentCategory", "text", "Induk kategori"],
+    ["currency", "text", "Mata uang"],
+    ["amount", "number", "Jumlah"],
+    ["amountBase", "money", "Jumlah (mata uang dasar)"],
+    ["source", "text", "Sumber"],
+    ["transactionId", "text", "ID transaksi"],
+    ["entryId", "text", "ID entry"],
   ],
+};
+
+const M_TYPES: Record<ColumnType, string> = {
+  text: "type nullable text",
+  date: "type nullable date",
+  number: "type nullable number",
+  money: "Currency.Type",
+  percent: "Percentage.Type",
+};
+
+/** Nilai teknis yang diterjemahkan agar mudah dibaca (sama dengan sheet Excel export). */
+const VALUE_LABELS: Partial<Record<PowerQueryDataset, { field: string; map: [string, string][] }>> = {
+  categories: { field: "kind", map: [["INCOME", "Pemasukan"], ["EXPENSE", "Pengeluaran"]] },
 };
 
 export type PowerQueryOptions = {
@@ -121,7 +144,9 @@ export function buildPowerQueryM(dataset: PowerQueryDataset, baseUrl: string, op
   const info = POWER_QUERY_DATASETS_INFO[dataset];
   const columns = COLUMNS[dataset];
   const names = `{${columns.map(([n]) => mText(n)).join(", ")}}`;
-  const types = columns.map(([n, t]) => `{${mText(n)}, type ${t === "date" ? "nullable date" : t === "number" ? "nullable number" : "nullable text"}}`);
+  const types = columns.map(([n, t]) => `{${mText(n)}, ${M_TYPES[t]}}`);
+  const renames = columns.map(([n, , label]) => `{${mText(n)}, ${mText(label)}}`);
+  const labels = VALUE_LABELS[dataset];
   const params = queryRecord(dataset, options);
 
   const header = [
@@ -140,11 +165,18 @@ export function buildPowerQueryM(dataset: PowerQueryDataset, baseUrl: string, op
       `${indent}]))`,
     ].join("\n");
 
+  const labelExpr = labels
+    ? labels.map.reduceRight((acc, [from, to]) => `if _ = ${mText(from)} then ${mText(to)} else ${acc}`, "_")
+    : null;
   const tail = [
     `    Table = Table.FromRecords(Items, ${names}, MissingField.UseNull),`,
-    `    Typed = Table.TransformColumnTypes(Table, {${types.join(", ")}}, "en-US")`,
+    `    Typed = Table.TransformColumnTypes(Table, {${types.join(", ")}}, "en-US"),`,
+    ...(labels && labelExpr
+      ? [`    Labeled = Table.TransformColumns(Typed, {{${mText(labels.field)}, each ${labelExpr}, type nullable text}}),`]
+      : []),
+    `    Renamed = Table.RenameColumns(${labels ? "Labeled" : "Typed"}, {${renames.join(", ")}})`,
     `in`,
-    `    Typed`,
+    `    Renamed`,
   ];
 
   if (dataset !== "transactions") {

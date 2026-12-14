@@ -33,6 +33,26 @@ describe("buildPowerQueryM", () => {
     expect(buildPowerQueryM("monthly", "http://localhost:3000", { from: 'a"b' })).toContain('from = "a""b"');
   });
 
+  it("format kolom: uang Currency.Type, rasio Percentage.Type, judul kolom bahasa Indonesia", () => {
+    const monthly = buildPowerQueryM("monthly", "http://localhost:3000");
+    expect(monthly).toContain('{"income", Currency.Type}');
+    expect(monthly).toContain('{"netWorth", Currency.Type}');
+    expect(monthly).toContain('{"savingRate", Percentage.Type}');
+    expect(monthly).toContain('{"month", type nullable date}');
+    expect(monthly).toContain('{"savingRate", "Saving rate"}');
+    expect(monthly).toMatch(/in\n {4}Renamed$/);
+
+    // Jumlah dalam mata uang asli akun bisa campuran mata uang: angka biasa, tanpa simbol mata uang.
+    const tx = buildPowerQueryM("transactions", "http://localhost:3000");
+    expect(tx).toContain('{"amount", type nullable number}');
+    expect(tx).toContain('{"amountBase", Currency.Type}');
+    expect(tx.indexOf('"entryId"')).toBeGreaterThan(tx.indexOf('"amountBase"')); // ID teknis di akhir
+
+    const cats = buildPowerQueryM("categories", "http://localhost:3000");
+    expect(cats).toContain('if _ = "INCOME" then "Pemasukan" else if _ = "EXPENSE" then "Pengeluaran" else _');
+    expect(cats).toContain("Table.RenameColumns(Labeled,");
+  });
+
   it("baseUrl bukan http(s) ditolak", () => {
     expect(() => buildPowerQueryM("monthly", "ftp://x.test")).toThrow();
     expect(() => buildPowerQueryM("monthly", "bukan url")).toThrow();
@@ -51,9 +71,10 @@ describe("buildPowerQueryM", () => {
           ])),
           Items = Source[data][items],
           Table = Table.FromRecords(Items, {"month", "income", "expense", "net", "savingRate", "assets", "liabilities", "netWorth"}, MissingField.UseNull),
-          Typed = Table.TransformColumnTypes(Table, {{"month", type nullable date}, {"income", type nullable number}, {"expense", type nullable number}, {"net", type nullable number}, {"savingRate", type nullable number}, {"assets", type nullable number}, {"liabilities", type nullable number}, {"netWorth", type nullable number}}, "en-US")
+          Typed = Table.TransformColumnTypes(Table, {{"month", type nullable date}, {"income", Currency.Type}, {"expense", Currency.Type}, {"net", Currency.Type}, {"savingRate", Percentage.Type}, {"assets", Currency.Type}, {"liabilities", Currency.Type}, {"netWorth", Currency.Type}}, "en-US"),
+          Renamed = Table.RenameColumns(Typed, {{"month", "Bulan"}, {"income", "Pemasukan"}, {"expense", "Pengeluaran"}, {"net", "Arus kas bersih"}, {"savingRate", "Saving rate"}, {"assets", "Aset"}, {"liabilities", "Liabilitas"}, {"netWorth", "Net worth"}})
       in
-          Typed"
+          Renamed"
     `);
   });
 });

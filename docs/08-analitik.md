@@ -107,6 +107,16 @@ Dataset transaksi memakai paginasi keyset `(tanggal, id entry)`; `nextCursor` be
 
 Halaman **Laporan** menyediakan template M siap tempel (`buildPowerQueryM`) dengan alamat server diambil dari alamat halaman. Token **tidak pernah** berada di template maupun query string; dibaca dari parameter M `FinoraToken` dan dikirim lewat header `Authorization: Bearer`. Template memakai `Table.TransformColumnTypes(..., "en-US")` agar angka desimal terbaca benar apa pun pengaturan regional Excel.
 
+Agar tabel mudah dibaca, template juga memberi tipe dan judul per kolom (`Table.RenameColumns`):
+
+- Uang dalam mata uang dasar: `Currency.Type`, sehingga Excel menampilkan pemisah ribuan. Simbolnya mengikuti pengaturan regional Windows, bukan mata uang dasar Finora.
+- Saving rate: `Percentage.Type`, tampil sebagai persen.
+- Bulan dan tanggal: `date`.
+- `amount` transaksi (mata uang asli akun, bisa campuran) tetap angka biasa, ditemani kolom "Mata uang".
+- Jenis kategori diterjemahkan (`INCOME` → Pemasukan, `EXPENSE` → Pengeluaran), sama dengan sheet Excel export.
+- Judul kolom berbahasa Indonesia, sama dengan sheet Excel export. Kolom ID teknis ditaruh paling kanan.
+- Nama field di JSON API tidak berubah.
+
 Langkah di Excel:
 
 1. Buat token di **Pengaturan > Token API** dengan scope sesuai dataset (token hanya tampil sekali).

@@ -87,6 +87,11 @@ export function PowerQueryGuide() {
             Untuk memperbarui data, pilih <span className="font-medium">Data &gt; Refresh All</span>.
           </li>
           <li>
+            Kolom sudah berjudul bahasa Indonesia dan bertipe: jumlah uang tampil dengan pemisah ribuan (simbol mata uang mengikuti pengaturan
+            regional Windows), saving rate sebagai persen, dan bulan/tanggal sebagai tanggal. Format yang Anda ubah sendiri di tabel tetap
+            dipertahankan saat refresh.
+          </li>
+          <li>
             Perhatian: token <span className="font-medium">tersimpan di dalam file workbook</span>. Jangan bagikan file tersebut, dan cabut token di
             Pengaturan bila file bocor. Excel Online tidak dapat me-refresh query dengan header khusus.
           </li>
