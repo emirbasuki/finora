@@ -3,6 +3,7 @@ import type { AccountType, AssetClass } from "@/generated/prisma/enums";
 import {
   addDays,
   addMonths,
+  comparablePrevious,
   compareDates,
   diffInDays,
   endOfMonth,
@@ -15,10 +16,8 @@ import {
 } from "@/lib/dates";
 import { money, safeRatio, toApiString, ZERO, type Money } from "@/lib/money";
 import { db } from "@/server/db";
-import { loadRates, type RateLookup } from "@/server/modules/fx/rates";
-import { getDebtBalances, type DebtBalance } from "@/server/modules/debts/debts.service";
-import { getPortfolioValues, type PortfolioValue } from "@/server/modules/investments/investments.service";
-import { getAccountBalances } from "@/server/modules/ledger/balances";
+import { getNetWorthSeries, loadWealthContext, trimLeadingEmpty } from "@/server/modules/analytics/net-worth";
+import type { RateLookup } from "@/server/modules/fx/rates";
 import { listTransactionsQuery } from "@/server/modules/transactions/transactions.schema";
 import { listTransactions } from "@/server/modules/transactions/transactions.service";
 import { resolveDashboardRange, type DashboardQuery } from "./dashboard.schema";
@@ -77,17 +76,7 @@ export function netWorthPoints(asOf: DateOnly, months = HISTORY_MONTHS): DateOnl
   return out;
 }
 
-/**
- * Periode pembanding yang adil: bila periode ini belum selesai (akhir > hari ini),
- * periode sebelumnya dipotong ke jumlah hari yang sama (mis. 1–13 Des vs 1–13 Nov).
- */
-export function comparablePrevious(range: DateRange, previous: DateRange, now: DateOnly): { range: DateRange; truncated: boolean } {
-  if (compareDates(range.end, now) <= 0 || compareDates(range.start, now) > 0) return { range: previous, truncated: false };
-  const elapsed = diffInDays(range.start, now);
-  const end = addDays(previous.start, elapsed);
-  if (compareDates(end, previous.end) >= 0) return { range: previous, truncated: false };
-  return { range: { start: previous.start, end }, truncated: true };
-}
+export { comparablePrevious };
 
 // ---------------------------------------------------------------------------
 // Arus kas
@@ -215,93 +204,6 @@ function expenseByCategory(rows: ConvertedRow[], range: DateRange): CategorySlic
 }
 
 // ---------------------------------------------------------------------------
-// Kekayaan
-// ---------------------------------------------------------------------------
-
-type WealthAccount = { id: string; type: AccountType; currency: string };
-
-/**
- * Total aset = Σ max(saldo, 0); total liabilitas = Σ max(−saldo, 0) (docs §6).
- * Kartu kredit yang lebih bayar otomatis jadi aset; rekening minus otomatis jadi liabilitas.
- * Sisa utang (PAYABLE) menambah liabilitas dan sisa piutang (RECEIVABLE) menambah aset; keduanya sudah
- * dalam mata uang dasar pada tanggal `date`. Tidak dobel: uang pinjaman yang masuk ke akun menambah
- * saldo akun DAN sisa utang, jadi net worth tidak berubah saat pencairan.
- * Nilai pasar portofolio (`portfolio`, mata uang dasar) menambah total aset dan nilai investasi. Tidak dobel:
- * pembelian memindahkan kas akun INVESTMENT menjadi posisi senilai biaya beli, jadi net worth hanya berubah
- * oleh selisih harga pasar dan fee.
- */
-function computeWealth(
-  accounts: WealthAccount[],
-  balances: Map<string, Money>,
-  date: DateOnly,
-  rate: RateLookup,
-  missing: Set<string>,
-  debt: DebtBalance,
-  portfolio: PortfolioValue,
-) {
-  let assets = debt.receivable.plus(portfolio.total);
-  let liabilities = debt.payable;
-  let savings = ZERO;
-  let investment = portfolio.total;
-  const byType = new Map<AccountType, Money>();
-  for (const a of accounts) {
-    const balance = balances.get(a.id) ?? ZERO;
-    if (balance.isZero()) continue;
-    const fx = rate(a.currency, date);
-    if (!fx) {
-      missing.add(a.currency);
-      continue;
-    }
-    const value = balance.times(fx);
-    if (value.greaterThan(0)) {
-      assets = assets.plus(value);
-      byType.set(a.type, (byType.get(a.type) ?? ZERO).plus(value));
-    } else {
-      liabilities = liabilities.minus(value);
-    }
-    if (a.type === "SAVINGS") savings = savings.plus(value);
-    if (a.type === "INVESTMENT") investment = investment.plus(value);
-  }
-  return { assets, liabilities, savings, investment, byType, portfolio, debtPayable: debt.payable, debtReceivable: debt.receivable };
-}
-
-async function netWorthHistory(
-  userId: string,
-  accounts: WealthAccount[],
-  asOf: DateOnly,
-  rate: RateLookup,
-  missing: Set<string>,
-  debts: Map<DateOnly, DebtBalance>,
-  portfolios: Map<DateOnly, PortfolioValue>,
-): Promise<NetWorthPoint[]> {
-  if (accounts.length === 0) return [];
-  const points = netWorthPoints(asOf);
-  const rows = await db.$queryRaw<{ d: string; account_id: string; balance: string }[]>`
-    SELECT to_char(p.d, 'YYYY-MM-DD') AS d, e.account_id, SUM(e.amount)::text AS balance
-    FROM unnest(${points}::date[]) AS p(d)
-    JOIN transaction_entries e ON e.user_id = ${userId}::uuid AND e.transaction_date <= p.d
-    JOIN transactions t ON t.id = e.transaction_id AND t.deleted_at IS NULL
-    WHERE e.account_id = ANY(${accounts.map((a) => a.id)}::uuid[])
-    GROUP BY 1, 2`;
-
-  const perPoint = new Map<string, Map<string, Money>>(points.map((p) => [p, new Map()]));
-  for (const r of rows) perPoint.get(r.d)?.set(r.account_id, money(r.balance));
-
-  const history = points.map((date) => {
-    const w = computeWealth(accounts, perPoint.get(date)!, date, rate, missing, debts.get(date)!, portfolios.get(date)!);
-    return {
-      date,
-      assets: toApiString(w.assets),
-      liabilities: toApiString(w.liabilities),
-      netWorth: toApiString(w.assets.minus(w.liabilities)),
-    };
-  });
-  // Bulan-bulan sebelum ada data sama sekali tidak ditampilkan.
-  const first = history.findIndex((h) => !money(h.assets).isZero() || !money(h.liabilities).isZero());
-  return first === -1 ? [] : history.slice(first);
-}
-
-// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
@@ -317,19 +219,8 @@ export async function getDashboard(
   const granularity = granularityFor(range);
   const cashFlowRange: DateRange = { start: startOfMonth(addMonths(range.end, -(HISTORY_MONTHS - 1))), end: range.end };
 
-  const [profile, allAccounts] = await Promise.all([
-    db.userProfile.findUnique({ where: { userId }, select: { baseCurrency: true } }),
-    db.account.findMany({ where: { userId }, select: { id: true, type: true, currency: true, includeInNetWorth: true } }),
-  ]);
-  const baseCurrency = profile?.baseCurrency ?? "IDR";
-  // Termasuk akun yang diarsipkan: saldo masa lalunya tetap bagian dari kekayaan saat itu,
-  // dan akun arsip yang bersaldo 0 tidak memengaruhi angka hari ini.
-  const accounts = allAccounts.filter((a) => a.includeInNetWorth);
-  const rate = await loadRates(
-    userId,
-    allAccounts.map((a) => a.currency),
-    baseCurrency,
-  );
+  const wealthCtx = await loadWealthContext(userId);
+  const { baseCurrency, accounts, rate } = wealthCtx;
   const missing = new Set<string>();
 
   // Satu query arus kas mencakup periode, periode pembanding, dan 12 bulan arus kas.
@@ -338,23 +229,28 @@ export async function getDashboard(
     end: [range.end, previous.range.end, cashFlowRange.end].sort().at(-1) as DateOnly,
   };
 
-  // Sisa utang/piutang per titik riwayat (titik terakhir = asOf), kurs pada tanggal titik.
+  // Kekayaan per titik riwayat (titik terakhir = asOf): saldo, sisa utang/piutang, dan nilai portofolio,
+  // semuanya dengan kurs pada tanggal titik. Dihitung modul analitik agar identik dengan halaman analitik.
   const points = netWorthPoints(asOf);
-  const debtData = await getDebtBalances(userId, points, baseCurrency);
-  for (const c of debtData.missing) missing.add(c);
-  // Nilai pasar portofolio per titik (kuantitas, harga, dan kurs pada tanggal titik).
-  const portfolioData = await getPortfolioValues(userId, points, baseCurrency, rate);
-  for (const c of portfolioData.missing) missing.add(c);
-
-  const [balances, rawFlows, history, recent] = await Promise.all([
-    getAccountBalances(userId, { accountIds: accounts.map((a) => a.id), asOf }),
+  const [series, rawFlows, recent] = await Promise.all([
+    getNetWorthSeries(userId, points, wealthCtx),
     flowRows(userId, flowRange),
-    netWorthHistory(userId, accounts, asOf, rate, missing, debtData.balances, portfolioData.values),
     opts.includeRecent ? listTransactions(userId, listTransactionsQuery.parse({ pageSize: "8" })) : null,
   ]);
+  for (const c of series.missing) missing.add(c);
   const flows = convertRows(rawFlows, rate, missing);
 
-  const wealth = computeWealth(accounts, balances, asOf, rate, missing, debtData.balances.get(asOf)!, portfolioData.values.get(asOf)!);
+  const wealth = series.snapshots.find((p) => p.date === asOf)!;
+  // Tanpa akun yang ikut kekayaan, grafik riwayat kosong; bulan sebelum ada data dipangkas.
+  const history: NetWorthPoint[] =
+    accounts.length === 0
+      ? []
+      : trimLeadingEmpty(series.snapshots).map((w) => ({
+          date: w.date,
+          assets: toApiString(w.assets),
+          liabilities: toApiString(w.liabilities),
+          netWorth: toApiString(w.assets.minus(w.liabilities)),
+        }));
   // Slice jenis akun (INVESTMENT = kas RDN) + slice per kelas aset; porsi terhadap jumlah keduanya.
   const parts: { group: "account" | "asset"; type: AccountType | AssetClass; amount: Money }[] = [
     ...[...wealth.byType.entries()].map(([type, amount]) => ({ group: "account" as const, type, amount })),

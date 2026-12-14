@@ -44,7 +44,7 @@ Buat di **Pengaturan → Token API**. Token hanya ditampilkan **sekali**; yang d
 | `transactions:read` | Membaca transaksi |
 | `accounts:read` | Membaca akun & saldo (pilihan akun di Shortcut) |
 | `reconciliation:write` | Mencatat cek saldo |
-| `reports:read` | Excel Power Query (Tahap 9) |
+| `reports:read` | Analitik, unduhan laporan, dan dataset Excel Power Query (Tahap 9). Dataset `transactions` juga butuh `transactions:read` |
 | `planning:read` | Membaca budget, tujuan, utang, transaksi berulang (Tahap 7) |
 | `investments:read` | Membaca portofolio investasi, harga, dan kurs (Tahap 8); hanya GET, mutasi tetap lewat sesi |
 
