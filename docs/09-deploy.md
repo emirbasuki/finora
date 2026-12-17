@@ -8,19 +8,19 @@ Mulai dari database kosong: data lokal (laptop) **tidak** dipindahkan. Anda mend
 
 ```
 iPhone / browser ──► Vercel (Next.js, region Singapura)
-                        ├─► Neon (PostgreSQL 17, AWS Singapura)
-                        └─► Cloudflare R2 (lampiran struk, bucket privat)
+                        └─► Neon (PostgreSQL 17, AWS Singapura): data + lampiran struk
 
-GitHub Actions (harian) ──► pg_dump Neon ──► enkripsi gpg ──► R2 (bucket backup)
-GitHub Actions (mingguan) ─► unduh backup terbaru ─► pulihkan ke Postgres sementara ─► verifikasi
+GitHub Actions (harian) ──► pg_dump Neon ──► enkripsi gpg ──► artifact GitHub (30 hari)
+                                          └─► pulihkan ke Postgres sementara ──► verifikasi
 ```
 
 | Layanan | Fungsi | Paket |
 |---|---|---|
 | Vercel | Menjalankan aplikasi + cron harian | Hobby (gratis, **khusus non-komersial**; cukup untuk pemakaian pribadi) |
 | Neon | Database PostgreSQL 17 | Free. Compute tidur saat tidak dipakai, request pertama setelah idle terasa lebih lambat beberapa detik |
-| Cloudflare R2 | Lampiran struk + salinan backup | Free tier. Perlu kartu pembayaran untuk mengaktifkan R2, tetapi tidak ditagih selama di bawah kuota |
-| GitHub | Repo + Actions (backup, CI) | Gratis |
+| GitHub | Repo + Actions (backup, CI) + penyimpanan backup (artifact) | Gratis |
+
+Tidak ada layanan yang meminta kartu pembayaran. Lampiran struk disimpan di database (`STORAGE_DRIVER=db`), jadi ikut memakai kuota penyimpanan Neon paket gratis (sekitar 0,5 GB untuk semua data). Data transaksi kecil, tetapi satu foto struk bisa 1–4 MB: kuota cukup untuk ratusan struk. Pantau pemakaian di dashboard Neon (**Usage**).
 
 Domain memakai subdomain gratis `https://NAMA-PROYEK.vercel.app`.
 
@@ -43,29 +43,9 @@ Semua perintah di panduan ini ditulis untuk **PowerShell**.
 
 Catatan: Neon menyimpan riwayat perubahan (point-in-time restore) sekitar 6 jam pada paket gratis. Ini dipakai untuk kasus salah hapus (lihat bagian 9).
 
-## 3. Cloudflare R2 (lampiran dan backup)
+## 3. (Tidak dipakai) Object storage
 
-1. Daftar di https://dash.cloudflare.com, buka **Storage & databases → R2 object storage**, lalu aktifkan R2 (perlu kartu pembayaran; selama di bawah kuota gratis tidak ada tagihan).
-2. Catat **Account ID** (tampil di halaman R2 / sidebar kanan). Bentuknya 32 karakter heksadesimal. Ini dipakai sebagai `R2_ACCOUNT_ID`.
-3. Buat **dua bucket** (**Create bucket**), keduanya tetap **privat**:
-   - `finora-attachments` (lampiran struk dari aplikasi)
-   - `finora-backups` (salinan backup database)
-   Lokasi: otomatis/Asia Pasifik. **Jangan** mengaktifkan *Public access*, *r2.dev subdomain*, maupun custom domain. Aplikasi mengakses file lewat kredensial, tidak lewat URL publik.
-4. Lifecycle backup: buka bucket `finora-backups` → **Settings → Object lifecycle rules → Add rule**:
-   - Prefix: `db/`
-   - Aksi: **Delete uploaded objects** setelah **60 hari**.
-   (Jangan pasang lifecycle pada `finora-attachments`.)
-   Catatan: berkas `db/LATEST` ikut dihapus setelah 60 hari bila tidak diperbarui, tetapi backup harian selalu menimpanya, jadi aman.
-5. Buat **dua API token** di **R2 → Manage R2 API Tokens → Create API token** (tipe *Account API token* atau *User API token*):
-
-   | Token | Izin | Cakupan bucket | Dipakai oleh |
-   |---|---|---|---|
-   | `finora-vercel` | **Object Read & Write** | hanya `finora-attachments` | Vercel (aplikasi) |
-   | `finora-github-backup` | **Object Read & Write** | hanya `finora-backups` | GitHub Actions (backup) |
-   | `finora-github-restore` | **Object Read only** | hanya `finora-backups` | GitHub Actions (restore-test); baca-saja agar uji pemulihan tidak bisa menimpa/menghapus backup |
-
-   Setelah **Create**, halaman menampilkan **Access Key ID** dan **Secret Access Key** **sekali saja**. Salin keduanya ke password manager. (Nilai *Token value* dan *Endpoint URL* tidak dibutuhkan; endpoint dibentuk otomatis dari Account ID.)
-6. Opsional, bila ingin lampiran ikut disalin ke bucket backup: buat token ketiga `finora-github-attachments-read` dengan izin **Object Read only** pada `finora-attachments`. Lihat bagian 7.
+Versi awal panduan ini memakai Cloudflare R2. Sekarang lampiran disimpan di database dan backup di GitHub, jadi langkah ini dilewati. Driver R2 tetap tersedia di kode (`STORAGE_DRIVER=r2`) bila kelak ingin memindahkan lampiran ke object storage.
 
 ## 4. Vercel (aplikasi)
 
@@ -93,15 +73,11 @@ Buka **Settings → Environment Variables**. Untuk setiap variabel, pilih enviro
 | `BETTER_AUTH_URL` | `https://finora-anda.vercel.app` | Harus sama persis dengan alamat yang dibuka di browser |
 | `ALLOW_REGISTRATION` | `true` | Sementara, untuk daftar pertama; nanti diubah ke `false` (bagian 5) |
 | `CRON_SECRET` | String acak ≥ 32 karakter | Pelindung endpoint cron. Tanpa ini aplikasi menolak start di Vercel |
-| `STORAGE_DRIVER` | `r2` | Wajib `r2` di Vercel (disk serverless tidak permanen) |
-| `R2_ACCOUNT_ID` | Account ID Cloudflare (32 hex) | Dari bagian 3 |
-| `R2_ACCESS_KEY_ID` | Access Key ID token `finora-vercel` | |
-| `R2_SECRET_ACCESS_KEY` | Secret Access Key token `finora-vercel` | |
-| `R2_BUCKET` | `finora-attachments` | |
+| `STORAGE_DRIVER` | `db` | Lampiran disimpan di database. Di Vercel wajib `db` (atau `r2`), karena disk serverless tidak permanen |
 | `ENABLE_EXPERIMENTAL_COREPACK` | `1` | Agar Vercel memakai versi pnpm proyek |
 | `LOG_LEVEL` | `info` | Opsional |
 
-Jangan isi: `VERCEL` (otomatis), `R2_ENDPOINT` (opsional, kosongkan), `SEED_USER_PASSWORD`, `STORAGE_DIR`, `TEST_DATABASE_URL`.
+Jangan isi: `VERCEL` (otomatis), semua `R2_*`, `SEED_USER_PASSWORD`, `STORAGE_DIR`, `TEST_DATABASE_URL`.
 
 Membuat secret acak (jalankan dua kali, satu untuk `BETTER_AUTH_SECRET` dan satu untuk `CRON_SECRET`; nilainya harus berbeda):
 
@@ -165,32 +141,27 @@ Menjalankan manual dan cek log:
 2. Lihat hasilnya di **Logs** (filter path `/api/cron/daily`): status 200 berarti sukses.
 3. Status 503 berarti `CRON_SECRET` kosong; 401 berarti kredensial tidak cocok (lihat bagian 11).
 
-## 8. GitHub: secrets untuk backup
+## 8. GitHub: backup database
 
-Backup memakai dua workflow di repo: `.github/workflows/backup.yml` (harian, 01:30 WIB) dan `.github/workflows/restore-test.yml` (mingguan, Senin 03:00 WIB). Backup berupa `pg_dump` yang dienkripsi gpg (AES256) lalu diunggah ke bucket `finora-backups` di bawah `db/`.
+Backup memakai workflow `.github/workflows/backup.yml` (harian, 01:30 WIB):
+
+1. `pg_dump` database Neon (termasuk lampiran, karena lampiran ada di tabel `attachment_blobs`).
+2. Dienkripsi gpg (AES256) dengan passphrase Anda.
+3. Disimpan sebagai **artifact** di run workflow itu selama **30 hari**. Karena backup dibuat setiap hari, selalu ada 30 backup terakhir.
+4. Job kedua langsung **memulihkan** backup tadi ke Postgres sementara dan memverifikasinya. Jadi setiap hari terbukti bahwa backup bisa dipulihkan.
+
+Berkas backup terenkripsi. Walau repo Anda publik dan artifact bisa diunduh orang lain yang login ke GitHub, isinya tidak bisa dibaca tanpa passphrase. Tetap gunakan passphrase yang panjang dan acak.
+
+Kuota: di repo **publik** penyimpanan artifact gratis. Di repo **privat**, akun GitHub Free punya kuota penyimpanan artifact terbatas (sekitar 500 MB). Bila database membesar dan kuota mendekati habis, turunkan `retention-days` di `backup.yml` (mis. ke 14) atau hapus artifact lama di **Actions**.
 
 ### 8.1 Isi secrets
 
 Di GitHub: repo → **Settings → Secrets and variables → Actions → New repository secret**. Tambahkan:
 
-| Secret | Isi | Dipakai oleh |
-|---|---|---|
-| `BACKUP_DATABASE_URL` | String Neon **direct** (tanpa `-pooler`) | backup |
-| `BACKUP_PASSPHRASE` | Passphrase enkripsi buatan Anda (panjang, acak) | backup dan restore-test |
-| `R2_ACCOUNT_ID` | Account ID Cloudflare | backup dan restore-test |
-| `R2_BACKUP_BUCKET` | `finora-backups` | backup dan restore-test |
-| `R2_BACKUP_ACCESS_KEY_ID` | Access Key ID token `finora-github-backup` | backup |
-| `R2_BACKUP_SECRET_ACCESS_KEY` | Secret Access Key token `finora-github-backup` | backup |
-| `R2_RESTORE_ACCESS_KEY_ID` | Access Key ID token `finora-github-restore` (baca-saja) | restore-test |
-| `R2_RESTORE_SECRET_ACCESS_KEY` | Secret Access Key token `finora-github-restore` | restore-test |
-
-Opsional, hanya bila ingin lampiran ikut disalin ke `finora-backups/attachments/` (tambah-saja, berkas yang dihapus di sumber tetap tersimpan). Biarkan kosong/tidak dibuat bila tidak dipakai:
-
 | Secret | Isi |
 |---|---|
-| `R2_ATTACHMENTS_BUCKET` | `finora-attachments` |
-| `R2_ATTACHMENTS_ACCESS_KEY_ID` | Access Key ID token baca-saja (bagian 3 langkah 6) |
-| `R2_ATTACHMENTS_SECRET_ACCESS_KEY` | Secret Access Key token baca-saja |
+| `BACKUP_DATABASE_URL` | String Neon **direct** (tanpa `-pooler`) |
+| `BACKUP_PASSPHRASE` | Passphrase enkripsi buatan Anda (panjang, acak) |
 
 Buat passphrase dengan PowerShell:
 
@@ -202,14 +173,14 @@ $b = New-Object byte[] 32
 
 **Simpan passphrase di password manager.** Tanpa passphrase, backup tidak bisa dibuka sama sekali, dan tidak ada cara memulihkannya.
 
-### 8.2 Jalankan backup dan restore-test pertama
+### 8.2 Jalankan backup pertama
 
-Syarat: sudah ada setidaknya satu pengguna di database production (bagian 5). Pemeriksaan restore menolak backup dari database tanpa pengguna (`users` harus ≥ 1), jadi restore-test pertama akan gagal bila Anda menjalankannya sebelum mendaftar.
+Syarat: sudah ada setidaknya satu pengguna di database production (bagian 5). Pemeriksaan restore menolak backup dari database tanpa pengguna (`users` harus ≥ 1), jadi uji pemulihan akan gagal bila Anda menjalankannya sebelum mendaftar.
 
 1. GitHub → **Actions** → **Backup database** → **Run workflow** → pilih `main` → **Run workflow**.
-2. Tunggu hijau. Di R2, bucket `finora-backups` kini berisi `db/finora-<waktu>.dump.gpg` dan `db/LATEST`.
-3. **Actions → Uji restore backup → Run workflow**. Workflow mengunduh backup terbaru, mendekripsi, memulihkan ke Postgres sementara, lalu memeriksa jumlah migrasi, trigger ledger, `users ≥ 1`, dan invariant ledger semua transaksi. Log hanya menampilkan jumlah baris per tabel, bukan data pribadi.
-4. Bila hijau (`verify-restore: OK`), backup terbukti bisa dipulihkan. Kriteria Tahap 10 "backup teruji dipulihkan" terpenuhi.
+2. Tunggu kedua job (`backup` dan `restore-test`) hijau. Job `restore-test` mendekripsi backup, memulihkannya ke Postgres sementara, lalu memeriksa jumlah migrasi, trigger ledger, `users ≥ 1`, dan invariant ledger semua transaksi. Log hanya menampilkan jumlah baris per tabel, bukan data pribadi.
+3. Di halaman run itu, bagian **Artifacts**, ada berkas `finora-<waktu>`. Itu backup Anda.
+4. Bila `restore-test` hijau (`verify-restore: OK`), backup terbukti bisa dipulihkan. Kriteria Tahap 10 "backup teruji dipulihkan" terpenuhi.
 
 Bila workflow gagal, GitHub mengirim email notifikasi. Jangan abaikan; cek log langkah yang merah.
 
@@ -217,7 +188,7 @@ Bila workflow gagal, GitHub mengirim email notifikasi. Jangan abaikan; cek log l
 
 - Workflow terjadwal hanya berjalan dari branch `main`, jadi baru aktif setelah PR Tahap 10 di-merge.
 - GitHub menonaktifkan workflow terjadwal di repo publik setelah 60 hari tanpa aktivitas repo. Cek tab **Actions** sebulan sekali (atau setelah lama tidak commit) dan aktifkan lagi bila ada tanda nonaktif. Email kegagalan dari GitHub Actions juga dikirim ke akun Anda.
-- Di R2, tanggal objek `db/LATEST` harus selalu kemarin atau hari ini.
+- Di **Actions → Backup database**, run terakhir yang hijau harus selalu dari kemarin atau hari ini.
 
 ## 9. Pemulihan darurat
 
@@ -231,33 +202,24 @@ Gunakan fitur restore Neon (point-in-time):
 
 Setelah lewat sekitar 6 jam, gunakan backup harian (9.2).
 
-### 9.2 Database rusak/hilang: pulihkan dari backup R2
+### 9.2 Database rusak/hilang: pulihkan dari backup GitHub
 
-Butuh di laptop: Docker Desktop, Git Bash (bawaan Git for Windows; `gpg` sudah ikut di dalamnya), AWS CLI v2, dan repo Finora. Pasang AWS CLI sekali dengan:
+Butuh di laptop: Docker Desktop, Git Bash (bawaan Git for Windows; `gpg` sudah ikut di dalamnya), dan repo Finora. Jalankan `restore.sh` dari Git Bash, bukan PowerShell.
 
-```powershell
-winget install --id Amazon.AWSCLI -e
-```
-
-Tutup lalu buka lagi terminal, kemudian cek `aws --version` dan, di Git Bash, `gpg --version`. Jalankan `restore.sh` dari Git Bash, bukan PowerShell.
-
-1. Buat database tujuan **kosong**: di Neon buat **branch baru** atau proyek baru (Postgres 17) dan salin string **direct**-nya. Jangan memakai database yang sudah berisi skema Finora (skrip menolaknya).
-2. Di Git Bash pada folder repo, isi variabel lalu jalankan skrip. Untuk melihat daftar backup: bucket `finora-backups` di dashboard R2, folder `db/`. Gunakan `latest` untuk yang terbaru.
+1. Unduh backup: GitHub → **Actions → Backup database** → pilih run hijau terakhir sebelum masalah → **Artifacts** → unduh `finora-<waktu>`. Ekstrak zip-nya; isinya `finora-<waktu>.dump.gpg`.
+2. Buat database tujuan **kosong**: di Neon buat **branch baru** atau proyek baru (Postgres 17) dan salin string **direct**-nya. Jangan memakai database yang sudah berisi skema Finora (skrip menolaknya).
+3. Di Git Bash pada folder repo:
 
 ```bash
 export BACKUP_PASSPHRASE='passphrase-dari-password-manager'
-export R2_BACKUP_BUCKET='finora-backups'
-export R2_ENDPOINT='https://ACCOUNT_ID.r2.cloudflarestorage.com'
-export AWS_ACCESS_KEY_ID='access-key-id-token-github-backup'
-export AWS_SECRET_ACCESS_KEY='secret-access-key-token-github-backup'
-bash scripts/backup/restore.sh latest 'postgresql://USER:PASSWORD@HOST-DIRECT/neondb?sslmode=require'
+bash scripts/backup/restore.sh ~/Downloads/finora-20261214T183000Z.dump.gpg 'postgresql://USER:PASSWORD@HOST-DIRECT/neondb?sslmode=require'
 ```
 
-   Ganti `latest` dengan `db/finora-20261214T183000Z.dump.gpg` untuk memilih backup tertentu. Skrip mengunduh, mendekripsi, memulihkan, lalu menjalankan verifikasi; harus berakhir dengan `restore selesai dan lolos verifikasi`.
+   Skrip mendekripsi, memulihkan, lalu menjalankan verifikasi; harus berakhir dengan `restore selesai dan lolos verifikasi`.
    Untuk uji ke Postgres Docker lokal (port 5433) di Windows: set `PG_DOCKER_ARGS=""` dan pakai host `host.docker.internal:5433` pada URL tujuan.
-3. Di Vercel, ganti `DATABASE_URL` (pooled) dan `DIRECT_URL` (direct) ke database hasil restore, lalu **Redeploy**.
-4. Perbarui juga secret GitHub `BACKUP_DATABASE_URL` ke string direct yang baru.
-5. Buka aplikasi, login, dan cek data. Lampiran tetap ada di bucket `finora-attachments` (tidak ikut berubah saat database dipulihkan).
+4. Di Vercel, ganti `DATABASE_URL` (pooled) dan `DIRECT_URL` (direct) ke database hasil restore, lalu **Redeploy**.
+5. Perbarui juga secret GitHub `BACKUP_DATABASE_URL` ke string direct yang baru.
+6. Buka aplikasi, login, dan cek data. Lampiran ikut pulih karena tersimpan di database.
 
 Jangan menempelkan string koneksi atau passphrase ke riwayat yang dibagikan; hapus riwayat terminal bila perlu.
 
@@ -311,12 +273,13 @@ Bila `pnpm` tidak dikenali, awali dengan `corepack`: `corepack pnpm e2e:smoke`. 
 | Daftar akun ditolak padahal belum punya akun | `ALLOW_REGISTRATION` sudah `false` | Set `true` sementara, Redeploy, daftar, lalu kembalikan ke `false` dan Redeploy |
 | Cron 503 | `CRON_SECRET` kosong di Production | Isi `CRON_SECRET` (≥ 32 karakter), Redeploy, lalu **Run** ulang |
 | Cron 401 saat dipanggil manual lewat browser/curl | Tidak mengirim `Authorization: Bearer <CRON_SECRET>` | Gunakan tombol **Run** di dashboard Vercel |
-| Build gagal dengan pesan env tidak valid | Variabel Production belum lengkap atau salah format (mis. `STORAGE_DRIVER` bukan `r2`, `CRON_SECRET` < 32 karakter, `BETTER_AUTH_URL` bukan https, `R2_ACCOUNT_ID` bukan 32 hex) | Baca nama variabel di log build, perbaiki di **Settings → Environment Variables** (scope Production), Redeploy |
+| Build gagal dengan pesan env tidak valid | Variabel Production belum lengkap atau salah format (mis. `STORAGE_DRIVER` bukan `db`, `CRON_SECRET` < 32 karakter, `BETTER_AUTH_URL` bukan https) | Baca nama variabel di log build, perbaiki di **Settings → Environment Variables** (scope Production), Redeploy |
 | Build gagal di langkah `prisma migrate deploy` | `DIRECT_URL` kosong/salah, atau memakai string pooled | Isi `DIRECT_URL` dengan string direct (tanpa `-pooler`) |
 | Build Preview gagal | Env hanya ada di Production | Matikan build Preview (bagian 4.4) |
 | Error koneksi database (timeout, `P1001`, `SSL`/`channel_binding`) | Compute Neon baru bangun, string salah, atau `sslmode` hilang | Coba ulang beberapa detik kemudian; pastikan `sslmode=require`; hapus `channel_binding=require`; pastikan `DATABASE_URL` memakai host `-pooler` |
-| Lampiran gagal unggah/lihat (error penyimpanan) | Kredensial R2 salah, token tidak punya akses ke `finora-attachments`, atau `R2_BUCKET`/`R2_ACCOUNT_ID` keliru | Periksa 4 variabel R2 dan izin token; buat token baru bila perlu |
+| Lampiran gagal diunggah dengan error server | Kuota penyimpanan Neon habis, atau migrasi belum jalan | Cek **Usage** di Neon; hapus lampiran yang tidak perlu; pastikan deploy terakhir menjalankan `prisma migrate deploy` |
 | Backup gagal di GitHub Actions | Secret kosong/salah, atau `BACKUP_DATABASE_URL` memakai string pooled | Periksa tabel secret di bagian 8.1; gunakan string direct |
-| Restore-test gagal "tabel users kosong" | Backup diambil sebelum ada akun | Daftar akun (bagian 5), jalankan backup lagi, lalu restore-test |
+| Backup/restore gagal `invalid URI query parameter` | URL memuat parameter khusus Prisma seperti `?schema=public` | Hapus parameter itu; cukup `?sslmode=require` |
+| Job `restore-test` gagal "tabel users kosong" | Backup diambil sebelum ada akun | Daftar akun (bagian 5), lalu jalankan workflow backup lagi |
 
 Log aplikasi: Vercel → proyek → **Logs**. Log tidak memuat password atau token.

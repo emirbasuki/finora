@@ -91,7 +91,12 @@ describe("env()", () => {
     expect(e.R2_ENDPOINT).toBe("http://localhost:9000");
   });
 
-  it("production di Vercel: wajib STORAGE_DRIVER=r2 dan CRON_SECRET", async () => {
+  it("production di Vercel: STORAGE_DRIVER=db tanpa kredensial tambahan diterima", async () => {
+    const prod = { NODE_ENV: "production", VERCEL: "1", BETTER_AUTH_URL: "https://finora.vercel.app", CRON_SECRET: "c".repeat(32) };
+    expect((await load({ ...prod, STORAGE_DRIVER: "db" }))().STORAGE_DRIVER).toBe("db");
+  });
+
+  it("production di Vercel: wajib STORAGE_DRIVER db/r2 dan CRON_SECRET", async () => {
     const prod = { NODE_ENV: "production", VERCEL: "1", BETTER_AUTH_URL: "https://finora.vercel.app" };
     const a = await load(prod);
     expect(() => a()).toThrow(/STORAGE_DRIVER[\s\S]*CRON_SECRET/);

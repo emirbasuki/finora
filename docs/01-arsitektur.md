@@ -96,7 +96,7 @@ Masalah nyata yang memicu proyek ini: **saldo di aplikasi finance tidak pernah c
 | Logging | pino (JSON) | Terstruktur, ada `requestId`. Tanpa data sensitif di log. |
 | Error | `AppError(code, status, details)` → respons `{ error: { code, message, details } }` | Konsisten untuk UI dan Shortcut. |
 | Job terjadwal | Route `/api/cron/*` dilindungi `CRON_SECRET` | Jalan di Vercel Cron atau cron VPS; idempoten. |
-| Lampiran | Interface `FileStorage` (`src/server/lib/storage.ts`): disk lokal saat dev (`STORAGE_DRIVER=local`), Cloudflare R2 saat prod (`STORAGE_DRIVER=r2`, API S3 via `aws4fetch`, tanpa AWS SDK) | Bisa diganti tanpa mengubah modul transaksi. Batas 4 MB per lampiran karena body fungsi Vercel maks 4,5 MB. |
+| Lampiran | Interface `FileStorage` (`src/server/lib/storage.ts`): disk lokal saat dev (`STORAGE_DRIVER=local`), tabel `attachment_blobs` di Postgres saat prod (`STORAGE_DRIVER=db`, ikut backup database). Driver Cloudflare R2 (`STORAGE_DRIVER=r2`, API S3 via `aws4fetch`) tersedia sebagai opsi | Bisa diganti tanpa mengubah modul transaksi. Batas 4 MB per lampiran karena body fungsi Vercel maks 4,5 MB. |
 | Harga pasar | Interface `PriceProvider` (v1: `ManualPriceProvider`) | API pasar bisa ditambahkan nanti tanpa mengubah perhitungan. |
 | Insight | Interface `InsightRule` (v1: rule-based) | Mesin AI nanti cukup jadi implementasi lain. |
 | Export | `exceljs` (.xlsx), `@react-pdf/renderer` (PDF) | |
@@ -364,7 +364,7 @@ Di luar cakupan v1 (Fase 6 spesifikasi): asisten AI, scan struk, API pasar/bank,
 ## 9. Pertanyaan terbuka (dengan default yang saya usulkan)
 
 1. **Hosting.** Back Tap dari iPhone hanya bisa jalan kalau app bisa diakses dari HP.
-   **Diputuskan (Tahap 10): Vercel Hobby (app, region Singapura) + Neon (PostgreSQL 17, AWS Singapura) + Cloudflare R2 (lampiran dan backup)**, semua paket gratis, domain `*.vercel.app`. Mulai dari database kosong. Backup `pg_dump` terenkripsi harian ke R2 lewat GitHub Actions, dengan uji restore mingguan. Langkah pemasangan: [09-deploy.md](09-deploy.md). (Alternatif yang tidak dipilih: VPS dengan Docker, atau laptop + Tailscale.)
+   **Diputuskan (Tahap 10): Vercel Hobby (app, region Singapura) + Neon (PostgreSQL 17, AWS Singapura)**, lampiran di database, semua paket gratis tanpa kartu pembayaran, domain `*.vercel.app`. Mulai dari database kosong. Backup `pg_dump` terenkripsi harian sebagai artifact GitHub Actions (disimpan 30 hari), setiap backup langsung diuji dipulihkan. Cloudflare R2 sempat direncanakan tetapi dibatalkan karena aktivasinya meminta kartu pembayaran. Langkah pemasangan: [09-deploy.md](09-deploy.md). (Alternatif yang tidak dipilih: VPS dengan Docker, atau laptop + Tailscale.)
 2. **Bahasa antarmuka.** Default: **Bahasa Indonesia**, kode & nama tabel dalam Bahasa Inggris.
 3. **Kategori default.** Default: daftar dari spesifikasi diterjemahkan, ditambah *Biaya Admin & Bank* dan *Bunga*. Kategori “Top Up” sengaja tidak dibuat karena top up sudah ditangani tipe TRANSFER.
 4. **Nama config di `.claude/launch.json`** masih `umkm-dev` (sisa proyek lain). Akan diganti menjadi `finora-dev` di Tahap 3.

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Pulihkan backup Finora ke database target lalu jalankan verify-restore.sql.
 #
-# Pemakaian: scripts/backup/restore.sh <key|latest> <TARGET_DATABASE_URL>
-#   key     contoh db/finora-20261214T183000Z.dump.gpg, atau "latest"
+# Pemakaian: scripts/backup/restore.sh <BERKAS.dump.gpg> <TARGET_DATABASE_URL>
+#   berkas  hasil backup.sh (di GitHub: unduh artifact "finora-<waktu>" dari run workflow
+#           "Backup database", lalu ekstrak zip-nya)
 #   target  database KOSONG yang sudah dibuat (tolak bila sudah ada _prisma_migrations,
 #           pg_restore tanpa --clean selalu gagal pada objek yang sudah ada)
 #
-# Env: BACKUP_PASSPHRASE wajib. Selain itu sama dengan backup.sh
-# (R2_BACKUP_BUCKET, R2_ENDPOINT, AWS_*; atau BACKUP_LOCAL_DIR untuk uji lokal).
+# Env: BACKUP_PASSPHRASE wajib.
 #
 # Target lokal di Windows (Docker Desktop): jalankan di Git Bash dengan
-#   PG_DOCKER_ARGS="" scripts/backup/restore.sh latest \
+#   PG_DOCKER_ARGS="" scripts/backup/restore.sh ~/Downloads/finora-20261214T183000Z.dump.gpg \
 #     "postgresql://user:pass@host.docker.internal:5433/nama_db_kosong"
 set -euo pipefail
 
@@ -19,24 +19,16 @@ repo="$(cd "$here/../.." && pwd)"
 # shellcheck source=scripts/backup/lib.sh
 source "$here/lib.sh"
 
-[ "$#" -eq 2 ] || die "pemakaian: restore.sh <key|latest> <TARGET_DATABASE_URL>"
-key="$1"
+[ "$#" -eq 2 ] || die "pemakaian: restore.sh <BERKAS.dump.gpg> <TARGET_DATABASE_URL>"
+src="$1"
 export TARGET_DATABASE_URL="$2"
 
 require_env BACKUP_PASSPHRASE
-if [ -z "${BACKUP_LOCAL_DIR:-}" ]; then
-  require_env R2_BACKUP_BUCKET R2_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
-fi
+[ -s "$src" ] || die "berkas backup tidak ditemukan atau kosong: $src"
+case "$src" in *.dump.gpg) ;; *) die "bukan berkas backup Finora (*.dump.gpg): $src" ;; esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-
-if [ "$key" = "latest" ]; then
-  get_object "db/LATEST" "$work/LATEST"
-  key="$(tr -d '\r\n' <"$work/LATEST")"
-  [ -n "$key" ] || die "db/LATEST kosong"
-fi
-case "$key" in db/finora-*.dump.gpg) ;; *) die "key tidak dikenali: $key" ;; esac
 
 # Jumlah migrasi yang diharapkan = folder migrasi yang punya migration.sql.
 expected=0
@@ -53,11 +45,8 @@ if [ "$has_migrations" = "t" ]; then
   die "target sudah berisi skema Finora; pulihkan ke database kosong (buat database/branch Neon baru)"
 fi
 
-log "unduh $key"
-get_object "$key" "$work/finora.dump.gpg"
-log "dekripsi"
-decrypt_file "$work/finora.dump.gpg" "$work/finora.dump" || die "dekripsi gagal (passphrase salah atau berkas rusak)"
-rm -f "$work/finora.dump.gpg"
+log "dekripsi $(basename "$src")"
+decrypt_file "$src" "$work/finora.dump" || die "dekripsi gagal (passphrase salah atau berkas rusak)"
 
 log "pg_restore"
 pg_run TARGET_DATABASE_URL 'pg_restore --no-owner --no-acl --exit-on-error --dbname "$URL"' <"$work/finora.dump"

@@ -2,12 +2,16 @@ import "server-only";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { env } from "@/server/env";
+import { dbStorage } from "@/server/lib/storage-db";
 import { createR2Storage } from "@/server/lib/storage-r2";
 import { assertValidKey, type FileStorage } from "@/server/lib/storage-types";
 
 /**
- * Penyimpanan file lampiran. Driver dipilih lewat STORAGE_DRIVER: disk lokal (STORAGE_DIR, default)
- * atau Cloudflare R2 (wajib di Vercel karena disk serverless tidak permanen).
+ * Penyimpanan file lampiran. Driver dipilih lewat STORAGE_DRIVER:
+ * - local: disk (STORAGE_DIR), default untuk dev dan test;
+ * - db: tabel attachment_blobs di Postgres (production Vercel tanpa object storage; ikut backup database);
+ * - r2: Cloudflare R2 (opsional).
+ * Di Vercel wajib db atau r2 karena disk serverless tidak permanen.
  */
 export { assertValidKey, KEY_RE, type FileStorage } from "@/server/lib/storage-types";
 
@@ -45,7 +49,9 @@ function activeDriver(): FileStorage {
   if (!driver) {
     const e = env();
     driver =
-      e.STORAGE_DRIVER === "r2"
+      e.STORAGE_DRIVER === "db"
+        ? dbStorage
+        : e.STORAGE_DRIVER === "r2"
         ? createR2Storage({
             accountId: e.R2_ACCOUNT_ID,
             accessKeyId: e.R2_ACCESS_KEY_ID!,

@@ -175,6 +175,7 @@ model User {
   transactions           Transaction[]
   transactionEntries     TransactionEntry[]
   transactionAttachments TransactionAttachment[]
+  attachmentBlobs        AttachmentBlob[]
   recurringTransactions  RecurringTransaction[]
   balanceChecks          BalanceCheck[]
   budgets                Budget[]
@@ -457,6 +458,21 @@ model TransactionAttachment {
   @@index([transactionId])
   @@index([userId])
   @@map("transaction_attachments")
+}
+
+/// Isi file lampiran bila STORAGE_DRIVER=db (production tanpa object storage). Kunci = storage_key
+/// "<user_id>/<uuid>" yang sama dengan transaction_attachments; ditulis sebelum baris lampiran dibuat,
+/// jadi tidak ber-FK ke tabel itu. Ikut terhapus bila user dihapus.
+model AttachmentBlob {
+  storageKey String   @id @map("storage_key") @db.VarChar(80)
+  userId     String   @map("user_id") @db.Uuid
+  data       Bytes
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("attachment_blobs")
 }
 
 /// Template transaksi berulang. Job harian membuat transaksi hingga next_run_date

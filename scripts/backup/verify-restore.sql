@@ -57,6 +57,7 @@ UNION ALL SELECT 'categories', count(*) FROM categories
 UNION ALL SELECT 'transactions', count(*) FROM transactions
 UNION ALL SELECT 'transaction_entries', count(*) FROM transaction_entries
 UNION ALL SELECT 'transaction_attachments', count(*) FROM transaction_attachments
+UNION ALL SELECT 'attachment_blobs', count(*) FROM attachment_blobs
 UNION ALL SELECT 'budgets', count(*) FROM budgets
 UNION ALL SELECT 'savings_goals', count(*) FROM savings_goals
 UNION ALL SELECT 'debts', count(*) FROM debts

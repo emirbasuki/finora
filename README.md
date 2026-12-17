@@ -50,7 +50,7 @@ Pertama kali menjalankan E2E: `pnpm exec playwright install chromium`. Bila brow
 
 ## Deploy
 
-Target production: Vercel (Hobby) + Neon (PostgreSQL 17, Singapura) + Cloudflare R2 (lampiran), dengan backup `pg_dump` terenkripsi harian ke R2 lewat GitHub Actions dan uji restore mingguan. CI (`.github/workflows/ci.yml`) menjalankan lint, typecheck, dan test di setiap push, serta E2E pada pull request ke `main`. Panduan lengkap untuk pemula: [docs/09-deploy.md](docs/09-deploy.md).
+Target production: Vercel (Hobby) + Neon (PostgreSQL 17, Singapura), lampiran struk disimpan di database, tanpa layanan berbayar. Backup `pg_dump` terenkripsi harian disimpan sebagai artifact GitHub Actions (30 hari) dan langsung diuji dengan dipulihkan ke Postgres sementara. CI (`.github/workflows/ci.yml`) menjalankan lint, typecheck, dan test di setiap push, serta E2E pada pull request ke `main`. Panduan lengkap untuk pemula: [docs/09-deploy.md](docs/09-deploy.md).
 
 ## Struktur
 
@@ -75,4 +75,4 @@ docs/              arsitektur, desain database, panduan deploy
 - [Perencanaan: budget, tujuan, utang/piutang, transaksi berulang, notifikasi, cron](docs/06-perencanaan.md)
 - [Investasi: pencatatan, replay posisi, harga & kurs, ROI, API](docs/07-investasi.md)
 - [Analitik, insight, dan laporan: rumus metrik, Excel/PDF, Power Query, API](docs/08-analitik.md)
-- [Deploy ke internet: Vercel + Neon + R2, backup, pemulihan, iPhone](docs/09-deploy.md)
+- [Deploy ke internet: Vercel + Neon, backup, pemulihan, iPhone](docs/09-deploy.md)

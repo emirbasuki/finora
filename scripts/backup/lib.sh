@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fungsi bersama backup.sh dan restore.sh. Di-source, bukan dijalankan langsung.
-# Tidak pernah mencetak URL database, passphrase, maupun kunci akses.
+# Tidak pernah mencetak URL database maupun passphrase.
 
 PG_IMAGE="${PG_IMAGE:-postgres:17-alpine}"
 # Linux/runner GitHub: --network host. Docker Desktop (Windows/Mac) tidak
@@ -38,17 +38,3 @@ decrypt_file() { # <in> <out>
   gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
     --decrypt --output "$2" "$1" 3<<<"$BACKUP_PASSPHRASE"
 }
-
-# Penyimpanan objek: R2 lewat aws cli, atau direktori lokal bila BACKUP_LOCAL_DIR
-# diset (untuk uji tanpa kredensial).
-if [ -n "${BACKUP_LOCAL_DIR:-}" ]; then
-  put_object() { mkdir -p "$BACKUP_LOCAL_DIR/$(dirname "$2")" && cp "$1" "$BACKUP_LOCAL_DIR/$2"; } # <file> <key>
-  get_object() { cp "$BACKUP_LOCAL_DIR/$1" "$2"; }                                                 # <key> <file>
-else
-  export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}"
-  # R2 belum mendukung checksum default aws cli v2 terbaru.
-  export AWS_REQUEST_CHECKSUM_CALCULATION=when_required
-  export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
-  put_object() { aws s3 cp "$1" "s3://$R2_BACKUP_BUCKET/$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors; }
-  get_object() { aws s3 cp "s3://$R2_BACKUP_BUCKET/$1" "$2" --endpoint-url "$R2_ENDPOINT" --only-show-errors; }
-fi
