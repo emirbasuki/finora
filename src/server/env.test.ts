@@ -63,4 +63,65 @@ describe("env()", () => {
     const env = await load({ CRON_SECRET: "pendek" });
     expect(() => env()).toThrow(/CRON_SECRET minimal 32/);
   });
+
+  const R2 = {
+    STORAGE_DRIVER: "r2",
+    R2_ACCOUNT_ID: "a".repeat(32),
+    R2_ACCESS_KEY_ID: "key",
+    R2_SECRET_ACCESS_KEY: "secret",
+    R2_BUCKET: "finora-attachments",
+  };
+
+  it("STORAGE_DRIVER default local; r2 butuh kredensial R2 lengkap", async () => {
+    expect((await load({}))().STORAGE_DRIVER).toBe("local");
+    vi.resetModules();
+    expect((await load(R2))().STORAGE_DRIVER).toBe("r2");
+    vi.resetModules();
+    const env = await load({ STORAGE_DRIVER: "r2" });
+    expect(() => env()).toThrow(/R2_ACCESS_KEY_ID[\s\S]*R2_SECRET_ACCESS_KEY[\s\S]*R2_BUCKET/);
+    vi.resetModules();
+    const bad = await load({ ...R2, R2_ACCOUNT_ID: "bukan-hex" });
+    expect(() => bad()).toThrow(/R2_ACCOUNT_ID/);
+  });
+
+  it("r2 dengan R2_ENDPOINT tidak butuh R2_ACCOUNT_ID", async () => {
+    const { R2_ACCOUNT_ID: _omit, ...rest } = R2;
+    void _omit;
+    const e = (await load({ ...rest, R2_ENDPOINT: "http://localhost:9000" }))();
+    expect(e.R2_ENDPOINT).toBe("http://localhost:9000");
+  });
+
+  it("production di Vercel: STORAGE_DRIVER=db tanpa kredensial tambahan diterima", async () => {
+    const prod = { NODE_ENV: "production", VERCEL: "1", BETTER_AUTH_URL: "https://finora.vercel.app", CRON_SECRET: "c".repeat(32) };
+    expect((await load({ ...prod, STORAGE_DRIVER: "db" }))().STORAGE_DRIVER).toBe("db");
+  });
+
+  it("production di Vercel: wajib STORAGE_DRIVER db/r2 dan CRON_SECRET", async () => {
+    const prod = { NODE_ENV: "production", VERCEL: "1", BETTER_AUTH_URL: "https://finora.vercel.app" };
+    const a = await load(prod);
+    expect(() => a()).toThrow(/STORAGE_DRIVER[\s\S]*CRON_SECRET/);
+    vi.resetModules();
+    const b = await load({ ...prod, ...R2 });
+    expect(() => b()).toThrow(/CRON_SECRET/);
+    vi.resetModules();
+    const ok = (await load({ ...prod, ...R2, CRON_SECRET: "c".repeat(32) }))();
+    expect(ok.STORAGE_DRIVER).toBe("r2");
+  });
+
+  it("production tanpa VERCEL boleh STORAGE_DRIVER=local", async () => {
+    expect((await load({ NODE_ENV: "production" }))().STORAGE_DRIVER).toBe("local");
+  });
+
+  it("production: BETTER_AUTH_URL harus https kecuali localhost/127.0.0.1", async () => {
+    const bad = await load({ NODE_ENV: "production", BETTER_AUTH_URL: "http://finora.example.com" });
+    expect(() => bad()).toThrow(/BETTER_AUTH_URL/);
+    vi.resetModules();
+    expect((await load({ NODE_ENV: "production", BETTER_AUTH_URL: "http://localhost:3100" }))().NODE_ENV).toBe("production");
+    vi.resetModules();
+    expect((await load({ NODE_ENV: "production", BETTER_AUTH_URL: "http://127.0.0.1:3100" }))().NODE_ENV).toBe("production");
+    vi.resetModules();
+    expect((await load({ NODE_ENV: "production", BETTER_AUTH_URL: "https://finora.vercel.app" }))().NODE_ENV).toBe("production");
+    vi.resetModules();
+    expect((await load({ NODE_ENV: "development", BETTER_AUTH_URL: "http://finora.example.com" }))().NODE_ENV).toBe("development");
+  });
 });

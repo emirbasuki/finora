@@ -7,6 +7,7 @@ import { buildReportData } from "@/server/modules/reports/reports.service";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /** Unduh PDF ringkasan satu bulan: ?month=YYYY-MM (default bulan ini; setelah bulan ini = 400). */
 export const GET = withApi(

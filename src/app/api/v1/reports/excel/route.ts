@@ -5,6 +5,7 @@ import { buildReportXlsx, XLSX_CONTENT_TYPE } from "@/server/modules/reports/xls
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
  * Unduh laporan Excel: ?from=YYYY-MM&to=YYYY-MM (default 12 bulan berakhir bulan ini, maks 36).

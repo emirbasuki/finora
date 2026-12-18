@@ -41,7 +41,7 @@ Koneksi diatur di `.env` (salin dari `.env.example`). Prisma 7 membaca URL dari 
 |---|---|
 | Identitas | `users`, `user_profiles`, `auth_sessions`, `auth_accounts`, `auth_verifications`, `auth_rate_limits`, `api_tokens` |
 | Akun & kategori | `accounts`, `categories` |
-| Ledger | `transactions`, `transaction_entries`, `transaction_attachments`, `recurring_transactions`, `balance_checks` |
+| Ledger | `transactions`, `transaction_entries`, `transaction_attachments`, `attachment_blobs` (isi file bila `STORAGE_DRIVER=db`), `recurring_transactions`, `balance_checks` |
 | Perencanaan | `budgets`, `budget_categories`, `savings_goals`, `savings_contributions` |
 | Utang | `debts`, `debt_installments`, `debt_payments` |
 | Investasi | `investments`, `investment_transactions`, `asset_prices`, `fx_rates` |

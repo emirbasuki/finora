@@ -15,3 +15,8 @@ storage/
 .claude/
 next-env.d.ts
 *.tsbuildinfo
+
+# Playwright
+test-results/
+playwright-report/
+tests/e2e/.auth/

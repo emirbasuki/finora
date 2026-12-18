@@ -4,7 +4,7 @@ Aplikasi manajemen keuangan pribadi: transaksi, multi-akun, budget, tujuan tabun
 
 Saldo **selalu dihitung dari ledger** (tidak pernah disimpan sebagai angka yang bisa diedit). Ada fitur **rekonsiliasi** untuk mencocokkan saldo dengan aplikasi bank/e-wallet, dan **quick capture** dari iPhone (Back Tap → Shortcut).
 
-> Status: Tahap 9 dari 10 (analitik: metrik kesehatan keuangan dengan rumus, perbandingan periode, riwayat net worth, insight, laporan Excel/PDF, dan Power Query). Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
+> Status: Tahap 10 dari 10 sedang berjalan (testing E2E, kesiapan deploy, backup terjadwal; menunggu deploy ke production). Tahap 1-9 selesai, termasuk analitik, insight, laporan Excel/PDF, dan Power Query. Lihat roadmap di [docs/01-arsitektur.md](docs/01-arsitektur.md#8-roadmap-implementasi).
 
 ## Stack
 
@@ -39,10 +39,18 @@ Jika `pnpm` tidak dikenali (corepack belum di-enable), awali perintah dengan `co
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | Pemeriksaan tipe TypeScript |
 | `pnpm test` | Semua test (unit + integrasi database) |
+| `pnpm e2e` | Test E2E Playwright (build production lokal di port 3100 dengan database `finora_e2e`; butuh Docker DB menyala) |
+| `pnpm e2e:smoke` | Smoke test read-only; arahkan ke production dengan `E2E_BASE_URL` |
 | `pnpm db:migrate` | Buat/terapkan migrasi saat schema berubah (sekaligus `prisma generate`) |
 | `pnpm db:studio` | Prisma Studio |
 
 Test integrasi memakai database terpisah `finora_test` yang dibuat otomatis, sehingga data dev tidak tersentuh.
+
+Pertama kali menjalankan E2E: `pnpm exec playwright install chromium`. Bila browser unduhan diblokir, set `E2E_BROWSER_CHANNEL=chrome`.
+
+## Deploy
+
+Target production: Vercel (Hobby) + Neon (PostgreSQL 17, Singapura), lampiran struk disimpan di database, tanpa layanan berbayar. Backup `pg_dump` terenkripsi harian disimpan sebagai artifact GitHub Actions (30 hari) dan langsung diuji dengan dipulihkan ke Postgres sementara. CI (`.github/workflows/ci.yml`) menjalankan lint, typecheck, dan test di setiap push, serta E2E pada pull request ke `main`. Panduan lengkap untuk pemula: [docs/09-deploy.md](docs/09-deploy.md).
 
 ## Struktur
 
@@ -52,8 +60,9 @@ src/app/           halaman (App Router) dan REST API /api/v1
 src/components/    ui (shadcn), layout, shared
 src/lib/           util aman untuk klien: money.ts, dates.ts
 src/server/        db, env, logger, error, api-handler, modul bisnis
-tests/             test integrasi dan util test
-docs/              arsitektur & desain database
+tests/             test integrasi, util test, dan E2E (tests/e2e)
+scripts/           build Vercel dan skrip backup/restore (scripts/backup)
+docs/              arsitektur, desain database, panduan deploy
 ```
 
 ## Dokumentasi
@@ -66,3 +75,4 @@ docs/              arsitektur & desain database
 - [Perencanaan: budget, tujuan, utang/piutang, transaksi berulang, notifikasi, cron](docs/06-perencanaan.md)
 - [Investasi: pencatatan, replay posisi, harga & kurs, ROI, API](docs/07-investasi.md)
 - [Analitik, insight, dan laporan: rumus metrik, Excel/PDF, Power Query, API](docs/08-analitik.md)
+- [Deploy ke internet: Vercel + Neon, backup, pemulihan, iPhone](docs/09-deploy.md)

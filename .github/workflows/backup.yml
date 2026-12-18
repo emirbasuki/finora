@@ -1,0 +1,84 @@
+name: Backup database
+
+# Setiap hari: pg_dump Neon -> enkripsi gpg -> artifact GitHub (disimpan 30 hari), lalu langsung diuji
+# dengan memulihkannya ke Postgres sementara dan menjalankan verify-restore.sql. Lampiran (STORAGE_DRIVER=db)
+# ada di database, jadi ikut ter-backup. Berkas terenkripsi: tanpa BACKUP_PASSPHRASE isinya tidak bisa dibaca.
+on:
+  schedule:
+    - cron: "30 18 * * *" # 01:30 WIB setiap hari
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.meta.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: pg_dump dan enkripsi
+        id: dump
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          file="$(bash scripts/backup/backup.sh "$RUNNER_TEMP/backup")"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Nama artifact (sama dengan nama berkas, mis. finora-20261214T183000Z)
+        id: meta
+        env:
+          FILE: ${{ steps.dump.outputs.file }}
+        run: echo "artifact=$(basename "$FILE" .dump.gpg)" >> "$GITHUB_OUTPUT"
+
+      - name: Simpan sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: ${{ steps.dump.outputs.file }}
+          retention-days: 30
+          compression-level: 0 # sudah terenkripsi, tidak bisa dikompresi lagi
+          if-no-files-found: error
+
+  restore-test:
+    # Bukti "backup teruji dipulihkan": setiap backup langsung dipulihkan ke database kosong dan diverifikasi.
+    needs: backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: restore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unduh artifact backup
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.backup.outputs.artifact }}
+          path: ${{ runner.temp }}/restore
+
+      - name: Pulihkan dan verifikasi
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          file="$(ls "$RUNNER_TEMP"/restore/*.dump.gpg | head -n 1)"
+          bash scripts/backup/restore.sh "$file" postgres://postgres:postgres@localhost:5432/restore_test

@@ -8,7 +8,7 @@ import { ApiClientError, apiFetch } from "@/lib/api-client";
 
 type Attachment = { id: string; fileName: string; mimeType: string; sizeBytes: number };
 
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_BYTES = 4 * 1024 * 1024;
 
 function formatSize(bytes: number) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -34,7 +34,7 @@ export function AttachmentsPanel({ transactionId }: { transactionId: string }) {
 
   async function upload(file: File) {
     if (file.size > MAX_BYTES) {
-      toast.error("Ukuran lampiran maksimal 5 MB.");
+      toast.error("Ukuran lampiran maksimal 4 MB.");
       return;
     }
     setUploading(true);
@@ -101,7 +101,7 @@ export function AttachmentsPanel({ transactionId }: { transactionId: string }) {
       {items === null ? (
         <p className="text-xs text-muted-foreground">Memuat…</p>
       ) : items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">Belum ada lampiran. JPG, PNG, HEIC, atau PDF, maks. 5 MB.</p>
+        <p className="text-xs text-muted-foreground">Belum ada lampiran. JPG, PNG, HEIC, atau PDF, maks. 4 MB.</p>
       ) : (
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {items.map((a) => (

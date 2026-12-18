@@ -14,7 +14,15 @@ const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 function createClient() {
   return new PrismaClient({
-    adapter: new PrismaPg({ connectionString: env().DATABASE_URL }),
+    // Serverless + Neon: DATABASE_URL harus endpoint pooled (PgBouncer, host "-pooler"). Pool per instance
+    // dibuat kecil karena tiap instance Vercel punya pool sendiri; koneksi menganggur dilepas cepat agar
+    // compute Neon bisa tidur, dan timeout koneksi memberi ruang untuk cold start compute Neon.
+    adapter: new PrismaPg({
+      connectionString: env().DATABASE_URL,
+      max: 5,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    }),
   });
 }
 
